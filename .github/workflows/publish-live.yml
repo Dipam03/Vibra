@@ -1,0 +1,56 @@
+name: Publish Vibra React to existing GitHub Pages
+on:
+  push:
+    branches: [react-v4-1-auth-deploy]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vibra-publish-live
+  cancel-in-progress: false
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tested React source
+        uses: actions/checkout@v4
+        with:
+          ref: react-v4-1-auth-deploy
+          path: react-source
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore existing public Supabase settings
+        working-directory: react-source
+        run: |
+          if [ -f config.js ] && grep -q 'VIBRA_CONFIG' config.js; then
+            cp config.js public/config.js
+          fi
+      - name: Install, verify and build
+        working-directory: react-source
+        run: |
+          npm install --no-audit --no-fund
+          npm run check
+          npm run build
+      - name: Checkout existing live branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: live
+          persist-credentials: true
+      - name: Publish production build to live root
+        shell: bash
+        run: |
+          set -euo pipefail
+          rsync -a react-source/dist/ live/
+          cd live
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Live site already matches this build."
+            exit 0
+          fi
+          git commit -m "Deploy Vibra React v4.1 production build"
+          git push origin HEAD:main
