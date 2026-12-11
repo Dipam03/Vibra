@@ -1,7 +1,7 @@
 name: Publish Vibra React to existing GitHub Pages
 on:
   push:
-    branches: [react-v4-1-auth-deploy]
+    branches: [react-v4-2-fast-session]
   workflow_dispatch:
 permissions:
   contents: write
@@ -15,7 +15,7 @@ jobs:
       - name: Checkout tested React source
         uses: actions/checkout@v4
         with:
-          ref: react-v4-1-auth-deploy
+          ref: react-v4-2-fast-session
           path: react-source
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -52,5 +52,5 @@ jobs:
             echo "Live site already matches this build."
             exit 0
           fi
-          git commit -m "Deploy Vibra React v4.1 production build"
+          git commit -m "Deploy Vibra React v4.2 with new Supabase database"
           git push origin HEAD:main
