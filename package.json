@@ -1,8 +1,24 @@
 {
-  "name": "vibra-social",
+  "name": "vibra-react",
   "private": true,
-  "version": "1.0.0",
+  "version": "4.1.0",
   "type": "module",
-  "description": "Vanilla HTML CSS JS Instagram-style web app powered by Supabase",
-  "scripts": { "start": "python -m http.server 8000" }
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "check": "node scripts/verify-project.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.95.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "5.1.1",
+    "vite": "7.3.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
 }

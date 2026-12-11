@@ -1,85 +1,105 @@
-# Latest: exact GitHub Pages installation paths
+# Vibra v4.1 — Auth recovery patch
 
-See `README-GITHUB-PAGES.md` for `https://dipam03.github.io/Vibra/` and the diagnostic link.
+See **DEPLOY-VIBRA.md** for the new setup, GitHub deployment and login-fix notes.
 
-# Vibra Social v3.1 — mobile PWA installation fixed
+# Vibra v4.0 — Vite + React migration
 
-**This release fixes the install button without changing the Supabase database.** It preserves the v3 messaging, follows, reels, verification and existing UI.
+This is the Vite + React **feature-preserving migration of Vibra v3.9**. It works with the **existing Supabase Vibra project**, retaining account IDs, posts, likes, follow requests, DMs, reels, stories, privacy settings and media storage. Your existing Postgres tables remain unchanged.
 
-## Upgrade your GitHub Pages website
+> **Architecture disclosure:** This is an *incremental React migration*, not a rewrite of every social feature into JSX/hooks. React now owns the application root, responsive shell, header, bottom navigation, route components and rendering. The existing v3.9 HTML-generating controller is preserved in `src/legacy/social-engine.js` so that its 100+ integrated actions, Supabase API calls, Reels playback logic, stories and messaging remain available. Feature-screen bodies currently render trusted templates through React until rewritten into fully native components. The migration is designed not to lose existing capabilities.
 
-1. **Keep your existing, working `config.js`** with the Supabase project URL and publishable/anon key. Do not share or upload a service-role or secret key.
-2. Upload **every file and folder** from this ZIP to your GitHub repository's deployment root, replacing older versions. Especially ensure the new `pwa.js`, `sw.js`, `manifest.webmanifest`, `index.html`, `app.js`, `styles.css`, and **all icons inside `assets/`** are published. Do **not** upload only `index.html`.
-3. Set **Settings → Pages → Deploy from branch → main → /(root)** (unless you deploy with a different configured workflow). Wait for GitHub Pages to deploy and open your actual **HTTPS** link, e.g. `https://USERNAME.github.io/REPO/`.
-4. In mobile Chrome, reload the site, press the red **Install** button in the top header, and confirm the browser's install dialog if shown. You can also find **Install Vibra** under Settings or on the login screen. If no native prompt is available, the button now opens clear device-specific instructions and a manifest check instead of appearing to do nothing.
-5. If the old UI remains, fully close older Vibra tabs and clear the site's cache, then reload. If you previously installed Vibra, launch it from the home screen or uninstall the old shortcut and install again if necessary.
+## 1. Supabase configuration (required)
 
-### Android
+**IMPORTANT: Before replacing your old GitHub files, save a copy of the existing working `config.js`.** Put its real values into the new `public/config.js`:
 
-Use **Google Chrome** on a **HTTPS** page, not a `file://` HTML document and preferably not the embedded browser inside WhatsApp, Facebook or Instagram. Tap **Install** and confirm the native install dialog. If Chrome does not consider the PWA eligible for a prompt yet, use **⋮ → Install app / Add to Home screen**. Some browsers only offer a home-screen shortcut, not a standalone app.
+```js
+window.VIBRA_CONFIG = {
+  supabaseUrl: 'https://YOUR-SUPABASE-PROJECT.supabase.co',
+  supabasePublishableKey: 'YOUR-PUBLISHABLE-OR-ANON-KEY'
+};
+```
 
-### iPhone / iPad
+Alternatively supply `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` from a local `.env` file (copy `.env.example`). Build-time `VITE_` values are public to browsers. **Never use a service_role key, project secret, or password in browser code.**
 
-Due to iOS/browser restrictions there is **no way for a website button to silently install an app**. Tap **Install** for a short guide, then in Safari use **Share → Add to Home Screen → Add**. Where available, enable **Open as Web App**. The home-screen icon uses `assets/apple-touch-icon.png` and opens Vibra in standalone mode.
+Do not run the old schema creation SQL against your existing project. This conversion does not require new SQL. The existing v3.7 watch-progress, v3.8 reel views, messaging and privacy tables should still be present.
 
-### What changed and how to test
+## 2. Local development
 
-- `pwa.js` starts **before** the Supabase module and authentication; it reliably listens for `beforeinstallprompt` even if login is slow or the CDN import fails.
-- Service worker registration is **independent** of login and runs on HTTPS or localhost, scoped to the current GitHub Pages subpath.
-- Valid manifest with **192px and 512px PNG icons**, separate **maskable** icon, apple-touch icon, relative `start_url` / `scope`, and standalone display.
-- Install button explicitly reacts to all states: native browser prompt, iOS instructions, Android menu fallback, already installed, and insecure URL.
-- On-screen diagnostics check HTTPS, manifest, icon definitions, and service worker state.
-- Existing app design and all Supabase functionality remain unchanged; no SQL migration is necessary if you already have Vibra v3.
+Install **Node 22.12+** and run:
 
-**Test status:** JavaScript syntax, manifest/icon validation, and simulated Chromium mobile/desktop button actions passed. A **real Android/iOS installation** and full GitHub Pages deployment were not tested here; browser behavior depends on the user's device, site and install eligibility. Installation always requires user approval where prompted.
+```bash
+npm install
+npm run check
+npm run dev
+```
 
----
+Then open the URL displayed by Vite (typically `http://localhost:5173/Vibra/`). The Vite `base` is `/Vibra/`, matching the real GitHub Pages project.
 
-# Vibra Social v3 — messaging, sharing, mentions and verification
+Production build:
 
-Responsive Instagram-style social web app, built with **HTML, CSS, vanilla JavaScript, Supabase Auth, PostgreSQL, Storage and Realtime**. This is an independent project, not Instagram or a Meta product.
+```bash
+npm run build
+npm run preview
+```
 
-## Upgrade the EXISTING Vibra site (GitHub Pages + Supabase)
+Output is `dist/`. You cannot serve JSX directly with GitHub Pages, so **do not upload just `src/` and expect Pages to work without a build step**.
 
-1. **Back up your Supabase database and existing configured `config.js` before upgrading.**
-2. If you use the *same* connected Supabase project named **Vibra** that was updated in this chat, the **v3 SQL database changes are already applied**. Do **not** run the migration again unnecessarily. If you use another project, open Supabase → SQL Editor, paste `supabase-upgrade-v3.sql`, run it, and check for errors. It is written to be repeatable and does not delete accounts/posts/messages.
-3. Replace the website files in your GitHub repository root with the contents of this folder. **Preserve the real Supabase URL and publishable key from your existing `config.js`** (the copy bundled here contains placeholders). Never expose the `service_role` or secret API key.
-4. In GitHub Pages ensure deployment from `main` / `(root)`; your site must run via HTTPS. Close/reopen the installed PWA or hard-refresh your browser after deployment. The service-worker cache key is now `vibra-shell-v3-0`.
-5. Use two accounts in separate browsers or private windows to test message requests, reply auto-approval, mutual followers, reel sharing, comment mentions, profile badges, and account switching.
+## 3. Deploy to your existing URL
 
-## Install a NEW project
+The repository name and public URL remain **`dipam03/Vibra`** and **https://dipam03.github.io/Vibra/**.
 
-1. Create a Supabase project. Run `supabase-schema.sql` in the SQL Editor first (baseline schema). Then run `supabase-upgrade-v3.sql` (v3 additions/changes).
-2. Edit `config.js` with Project URL and **publishable** API key only.
-3. Configure Supabase Auth site and redirect URLs (your GitHub Pages site; optionally `http://localhost:8000/**` for local development). Set up Google OAuth in Supabase and Google Cloud if required.
-4. Host these files on GitHub Pages, Netlify or any static HTTPS host. Locally: `python -m http.server 8000` in this folder, and visit `http://localhost:8000`.
+1. Save your current `config.js`.
+2. Extract this ZIP **including the hidden `.github/workflows/deploy.yml`**.
+3. Put your working Supabase values in `public/config.js` (the ZIP contains placeholders).
+4. Upload **all project files and folders** to the *root of the `Vibra` repository*, not a nested folder. Commit to branch `main`.
+5. Open GitHub **Settings → Pages → Build and deployment → Source: GitHub Actions** (not “Deploy from a branch”).
+6. Open GitHub **Actions** and confirm “Deploy Vibra React to GitHub Pages” completed successfully.
+7. Reload the PWA; if it still serves an old build, use `/Vibra/install-check.html` to repair the old service-worker cache.
 
-## v3 features
+The included workflow runs `npm install`, `npm run check`, `npm run build`, and deploys only `dist`.
 
-- **Message request repairs:** New conversations begin as requests unless both users already follow each other with *accepted* follows. On mutual accepted follows, chats are accepted automatically, including pre-existing pending chats. This does **not** bypass private-profile follow approvals.
-- **Reply auto-accept:** A recipient can reply directly to a pending request; the message and transition to accepted status are enforced in the database. The requester can send only one initial message until approved.
-- **Chat improvements:** Latest-message snippets, unread badges, chat sorting by activity, realtime inbox updates, read receipts, own-message unsend and existing image/video attachments.
-- **In-app reels/post sharing:** Use the send/share icon on any reel/post, search a Vibra user, and send a linked preview inside DMs. Post owners' privacy/blocking rules are enforced in Postgres for both participants; a private reel is not sent to an unauthorized viewer. The sender must be allowed to initiate the DM. Copy-link is also available.
-- **Mentions/tagging:** Type `@username` in post captions or comments/replies; matching usernames from loaded profiles appear as suggestions in comment inputs, and typed mentions are clickable links in posts, comments, and messages. This version does not send a separate mention notification.
-- **500-follower custom badge:** An **app-specific blue check** appears beside usernames only while they have at least **500 accepted followers**. A DB trigger recomputes it when follows are added, accepted, removed, or changed. It is not Instagram/Meta verification, official identity verification, or a paid badge. Users cannot edit the server-generated `is_verified` field.
-- **Switch/add account:** Settings → **Switch / add account** signs out locally and shows login with selectable previously used email addresses. You must authenticate again; the app does not store multiple passwords or session tokens for quick switching.
-- The black/white/red theme, Stories, Comments, View Insights, PWA Install, privacy and other v2 features remain.
+## 4. Project layout
 
-## Known limitations and safety notes
+```text
+Vibra/
+  .github/workflows/deploy.yml  GitHub Pages auto-build and deploy
+  index.html                    Vite HTML entry
+  package.json                  Pinned React/Vite/Supabase dependencies
+  vite.config.js                GitHub Pages base /Vibra/
+  public/config.js              Supabase public config — copy your old values
+  public/manifest.json          PWA manifest and icons
+  public/sw.js                  Offline-first static shell worker
+  public/pwa.js                 Install prompt, fallback instructions, installed-state hide
+  public/icon-*.png             PWA icons
+  public/install-check.html     Install diagnostics
+  src/main.jsx                  React entrypoint
+  src/App.jsx                   React bridge and app state
+  src/components/ReactChrome.jsx React header & bottom navigation
+  src/components/Screens.jsx   React page slots
+  src/legacy/social-engine.js  Preserved existing social features & Supabase flows
+  src/styles.css               Existing Vibra styling
+  src/react.css                React layout adapters
+```
 
-- The user interface is a **feature-rich starter**, not full Instagram parity. Reels sharing depends on the recipient's actual access to the source post. Source reels deleted by their author also remove attached share-only messages.
-- Only accepted follows count toward the custom badge. If a profile changes privacy or blocks a user, a previously shared preview may become inaccessible when reloaded.
-- Direct messages are protected by RLS, not end-to-end encrypted. Never claim end-to-end encryption. For production, add abuse/reporting features, deletion/export workflows, rate limits, monitoring, and load testing.
-- `@username` works as clickable text, not as a user-ID-backed permanent mention; if the username changes, old text can stop resolving. Suggestions are based on profiles loaded in the current UI, and more users can be loaded by Search.
-- Recent account suggestions are email *hints* stored locally in the browser, not sign-in credentials. Re-authentication is required to switch accounts.
-- Message previews load the last 500 messages across up to 120 conversations, and open chats load the newest 200 messages. A larger app should implement cursor pagination and more scalable message summary tables.
-- A browser UI smoke test with sample data succeeded, as did database-transaction tests of request replies, mutual-follow chat approval and shared-post message insertion. Those tests were rolled back. **An end-to-end test on your deployed website using real logins has not been performed.**
+## 5. Feature preservation
 
-## Files
+- Account signup/login, Google OAuth and switch account.
+- Home feed, private profiles, follows, mutual-follow chat auto approval.
+- Comments/replies, `@mentions`, likes, saves and share.
+- Stories, story likes/views, editing/deletion.
+- Video Reels (pause/play with sound, fullscreen, overlay actions), tags, recommendations, resume, unique views.
+- Private DMs, requests, read receipts, attachments, reel sharing.
+- Notifications, verification badges, insights, search, theme settings.
+- PWA installation, installed-state hiding, back navigation, bottom navigation.
 
-- `index.html`, `styles.css`, `app.js` — responsive web UI and functionality
-- `config.js` — public client configuration; replace placeholders or retain configured version
-- `supabase-schema.sql` — baseline for an entirely new database
-- **`supabase-upgrade-v3.sql`** — additive upgrades for existing v2/partially upgraded projects
-- `manifest.webmanifest`, `sw.js`, `assets/` — installable PWA
-- `supabase-upgrade-v2.sql`, `supabase-fix-comments-insights.sql` — historical scripts only; do **not** rerun by default on a database already upgraded in this conversation
+These are **ported from the previous working controller**. They have not been individually revalidated against your live production accounts after conversion. Use two test accounts to verify auth, uploads, DMs and reel sharing before replacing a live community build.
+
+## 6. Important limitations / troubleshooting
+
+- Chrome/Android decides when it offers native install; iOS Safari requires Add to Home Screen.
+- Mobile browsers can block *unmuted* autoplay. The Reel remains unmuted but may need one user tap to start.
+- The `public/config.js` placeholder must be replaced or the app will show configuration instructions.
+- GitHub Pages cannot execute Node; the GitHub Action builds React to static files. If the Actions workflow fails, inspect that run's logs.
+- `npm install` requires registry access. If your machine is offline, connect to the internet to install dependencies.
+- The existing app uses Supabase Row Level Security. Do not disable RLS to fix frontend errors.
+- The old controller contains imperative DOM event handling; converting each feature screen to hook-based React is future cleanup, not a claim of this package.

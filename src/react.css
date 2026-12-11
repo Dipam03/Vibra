@@ -1,0 +1,11 @@
+/* React migration adapters. Preserve the original Vibra layout exactly. */
+.react-layout-slot { display: contents; }
+.react-feature-surface { min-width: 0; }
+.react-avatar-slot { display:inline-flex; align-items:center;justify-content:center; }
+.react-avatar-slot .avatar { flex-shrink:0; }
+.react-html-page { min-height:100dvh; }
+#root { min-height:100dvh; }
+@media (max-width:700px){
+  .app-shell.view-reels .react-feature-surface { height:100%; }
+  .mobile-bottom { z-index:35; }
+}

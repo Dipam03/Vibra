@@ -1,0 +1,37 @@
+{
+  "id": "/Vibra/",
+  "name": "Vibra - Social Moments",
+  "short_name": "Vibra",
+  "description": "Vibra React \u2014 share reels, stories, posts and messages",
+  "lang": "en",
+  "start_url": "/Vibra/",
+  "scope": "/Vibra/",
+  "display": "standalone",
+  "background_color": "#090909",
+  "theme_color": "#090909",
+  "orientation": "any",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "display_override": [
+    "standalone"
+  ]
+}

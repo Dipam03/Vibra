@@ -1,0 +1,15 @@
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import './styles.css';
+import './react.css';
+import App from './App.jsx';
+
+// The old working config.js is still supported; .env also works at build time.
+const current=window.VIBRA_CONFIG||{};
+if((!current.supabaseUrl || current.supabaseUrl.includes('YOUR-')) && import.meta.env.VITE_SUPABASE_URL) {
+  window.VIBRA_CONFIG={
+    supabaseUrl:import.meta.env.VITE_SUPABASE_URL,
+    supabasePublishableKey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY||''
+  };
+}
+createRoot(document.getElementById('root')).render(<App/>);
