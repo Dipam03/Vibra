@@ -1,5 +1,5 @@
 // Browser-safe helpers. Never accept a service-role or secret key on the client.
-export const APP_BASE='/Vibra/';
+export const APP_BASE=import.meta.env?.BASE_URL || '/Vibra/';
 export function authRedirectUrl(origin,base=APP_BASE){
   return new URL(base,origin).href;
 }

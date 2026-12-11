@@ -58,7 +58,7 @@
     } else if (!state.secure) {
       title='Open the live HTTPS website';
       intro=intro || 'This page must use HTTPS for web-app installation.';
-      steps=['Open https://dipam03.github.io/Vibra/ on your phone.', 'Tap Install Vibra there.'];
+      steps=['Open the current HTTPS website on your phone.', 'Tap Install Vibra there.'];
     } else if (state.ios) {
       title='Install Vibra on iPhone';
       intro=intro || 'Apple does not allow websites to open the Home Screen installation dialog automatically.';

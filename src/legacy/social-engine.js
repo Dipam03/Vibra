@@ -27,7 +27,7 @@ const S = {
   inboxTab:'chats', reelObserver: null, reelPausedByUser:new Set(), preview: false, shareSearchResults:[], lastShareId:null, chatSummaries:new Map(),
   reelActiveId:null, reelStartId:null, reelTag:'', reelOffset:0, reelHasMore:true, reelLoadingMore:false,
   reelProgress:new Map(), reelInterests:{}, reelUpdatedAt:0, reelTracking:new Set(), reelPersistTimer:0, reelLastLocalSave:0,
-  homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set()
+  homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set(), feedPending:false, feedError:null
 };
 const ICON_PATHS = {
   'house':'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-8h6v8"/>',
@@ -391,7 +391,7 @@ function homeMarkup() {
   // Stories start the Home feed immediately. No greeting banner or decorative star.
   return `<div class="feed-page"><div class="feed-layout"><div class="feed-col"><section class="story-card"><div class="story-head"><strong>Stories</strong><span>24 hours</span></div><div class="stories-track"><div class="story-tile own-story"><button type="button" data-action="${hasStory(uid())?'view-story':'open-create'}" data-id="${uid()}" data-type="story" class="story-avatar-hit ${hasStory(uid())?'has-story':''}">${avatar(S.me,'story',hasStory(uid()))}</button><button type="button" class="story-add" data-action="open-create" data-type="story" title="Add story">${I('plus',14)}</button><small>Your story</small></div>${storyProfiles().filter(p=>p.id!==uid()).map(item=>`<button class="story-tile" data-action="view-story" data-id="${item.id}"><span class="story-ring">${avatar(item,'story')}</span><small>${h(item.username)}</small></button>`).join('')}</div></section>
       <div class="feed-switch"><button data-action="feed-filter" data-filter="all" class="${S.feedMode==='all'?'on':''}">For you</button><button data-action="feed-filter" data-filter="following" class="${S.feedMode==='following'?'on':''}">Following</button><span class="feed-switch-end">${I('sliders-horizontal',17)}</span></div>
-      <section class="post-list">${feed.length?feed.map(postCard).join(''):emptyState('image','Your feed starts here','Share your first post or follow someone to see their moments.','Explore posts','explore')}</section></div></div></div>`;
+      <section class="post-list">${feed.length?feed.map(postCard).join(''):S.feedPending?'<div class="loading-content"><div class="spinner"></div><p>Loading posts…</p></div>':S.feedError?`<div class="loading-content"><p>${h(S.feedError)}</p><button class="primary-btn" data-action="nav" data-view="home">Retry feed</button></div>`:emptyState('image','Your feed starts here','Share your first post or follow someone to see their moments.','Explore posts','explore')}</section></div></div></div>`;
 }
 function storyProfiles() {
   const seen=new Set(); return S.stories.filter(st=>{if(seen.has(st.user_id))return false; seen.add(st.user_id);return true;}).map(st=>getProfile(st.user_id)||{id:st.user_id,username:'member'});
@@ -718,8 +718,24 @@ async function hydratePosts(rows) {
   return out;
 }
 async function fetchFeed() {
-  const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).limit(45));
+  const owner=uid(), token=S.screenToken;
+  const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).range(0,17));
+  if(uid()!==owner)return;
   S.feed=await hydratePosts(rows);
+  if(uid()!==owner)return;
+  // Load later posts only after first screen has been painted. Never block login.
+  setTimeout(async()=>{
+    if(uid()!==owner||S.view!=='home'||S.screenToken!==token)return;
+    try {
+      const later=check(await db.from('posts').select('*').order('created_at',{ascending:false}).range(18,44));
+      if(!later.length||uid()!==owner||S.screenToken!==token)return;
+      const hydrated=await hydratePosts(later);
+      if(uid()!==owner||S.screenToken!==token)return;
+      const ids=new Set(S.feed.map(p=>p.id));
+      S.feed.push(...hydrated.filter(p=>!ids.has(p.id)));
+      if(S.view==='home')render();
+    }catch(err){console.warn('Older feed posts unavailable',err);}
+  },950);
 }
 async function fetchExplore() {
   const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).limit(60));
@@ -764,7 +780,7 @@ async function loadMoreReels(){
   finally{S.reelLoadingMore=false;}
 }
 async function fetchStories() {
-  const rows=check(await db.from('stories').select('*').gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(100));
+  const rows=check(await db.from('stories').select('*').gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(60));
   S.stories=rows;
   await ensureProfiles(rows.map(x=>x.user_id));
 }
@@ -887,10 +903,24 @@ async function loadScreen(view,{fromHistory=false}={}) {
     S.reelObserver?.disconnect();
   }
   const token=++S.screenToken;
-  S.view=view; S.modal=null; S.loading=true; render();
+  S.view=view; S.modal=null; S.loading=view!=='home';
+  if(view==='home'){S.feedPending=true;S.feedError=null;}
+  render();
   if(changing)window.scrollTo({top:0,left:0,behavior:'instant'});
+  if(view==='home') {
+    // Paint Home immediately; feed, stories and suggestions are independent.
+    void fetchFeed().then(()=>{
+      if(token===S.screenToken&&S.view==='home'){S.feedPending=false;render();}
+    }).catch(err=>{
+      if(token===S.screenToken&&S.view==='home'){S.feedPending=false;S.feedError=friendlyAuthError(err);render();}
+      console.warn('Feed refresh failed',err);
+    });
+    void Promise.allSettled([fetchStories(),fetchSuggestions()]).then(()=>{
+      if(token===S.screenToken&&S.view==='home')render();
+    });
+    return;
+  }
   try {
-    if(view==='home') await Promise.all([fetchFeed(),fetchStories(),fetchSuggestions()]);
     if(view==='explore') await fetchExplore();
     if(view==='reels') await fetchReels();
     if(view==='profile') { await loadProfileView(S.viewUser||uid()); if(!S.viewUser && S.profileTab==='saved') await fetchSavedPosts(); }
@@ -1295,6 +1325,12 @@ async function bootstrapUser(user) {
   if(currentBoot && bootUserId===user.id)return currentBoot;
   bootUserId=user.id;
   currentBoot=(async()=>{
+    const profileSlowTimer=setTimeout(()=>{
+      if(S.user?.id===user.id&&!S.me){
+        S.bootError='Supabase is responding slowly. Check your connection, or try again.';
+        renderProfileLoading();
+      }
+    },8000);
     S.user=user;S.bootError=null;rememberAccount(user.email);S.me=null;S.people.clear();S.posts.clear();S.feed=[];S.explore=[];S.reels=[];S.stories=[];
     S.view='home';S.viewUser=null;S.storyStats.clear();S.postSeen.clear();S.activeChat=null;
     S.reelPausedByUser.clear();S.reelTracking.clear();readReelState();render();
@@ -1302,12 +1338,14 @@ async function bootstrapUser(user) {
       await fetchMe();
       // Optional social tables must not turn a valid Auth session into a failed login.
       // RLS still controls what a signed-in user can see on the server.
-      const initialServices=await Promise.allSettled([
+      // The profile is enough to enter Home. Optional networks run in the
+      // background and must never hold a signed-in user behind a spinner.
+      void Promise.allSettled([
         fetchRelations(), loadRemoteReelState(), fetchNotifications()
-      ]);
-      const unavailable=initialServices.flatMap((result,index)=>result.status==='rejected'
-        ? [["follows and blocks", "reel history", "notifications"][index]] : []);
-      if(unavailable.length)console.warn('Vibra optional data temporarily unavailable:', unavailable.join(', '));
+      ]).then(results=>{
+        if(results.some(x=>x.status==='rejected'))console.warn('Optional Vibra data partially unavailable');
+        if(S.user?.id===user.id && S.me)render();
+      });
       try { subscribeGlobal(); } catch (err) { console.warn('Realtime unavailable, continuing without it', err); }
       await loadScreen('home');
       const params=new URLSearchParams(location.search);
@@ -1316,7 +1354,7 @@ async function bootstrapUser(user) {
         const r=check(await db.from('posts').select('*').eq('id',reel).eq('is_reel',true).limit(1));
         if(r[0]){await hydratePosts(r);await openReelFromPost(reel);}
       }else if(q&&/^[0-9a-f-]{36}$/i.test(q))await openComments(q);
-    } catch(e){S.bootError=friendlyAuthError(e);onError(e);render();}
+    } catch(e){clearTimeout(profileSlowTimer);S.bootError=friendlyAuthError(e);onError(e);render();}
   })();
   try{return await currentBoot;}finally{currentBoot=null;bootUserId=null;}
 }
@@ -1362,9 +1400,10 @@ document.addEventListener('click', async e=>{
     switch(action) {
       case 'reload-app':location.reload();break;
       case 'retry-profile':{
-        const {data,error}=await db.auth.getUser();if(error)throw error;
-        if(!data?.user)throw Error('Your session has expired. Please sign in again.');
-        await bootstrapUser(data.user);break;
+        if(currentBoot){location.reload();break;}
+        if(S.user){S.bootError=null;await bootstrapUser(S.user);}
+        else location.reload();
+        break;
       }
       case 'auth-mode': S.authMode=btn.dataset.mode;render();break;
       case 'forgot-password': {
@@ -1580,16 +1619,33 @@ window.addEventListener('popstate',()=>{
 
 // ────────── App initialization ──────────
 async function initialize() {
-  // Don't flash the login form while Supabase restores an existing session.
   if(!ready||!db){renderSetup();return;}
-  setAppHtml(`<main class="loading-screen"><div class="logo-mark">v.</div><h2>Restoring session…</h2><p>Connecting securely to Vibra.</p></main>`);
+  setAppHtml(`<main class="loading-screen"><div class="logo-mark">v.</div><h2>Opening Vibra…</h2><p>Checking your account.</p></main>`);
   const params=new URLSearchParams(location.search);
   const oauthError=params.get('error_description')||params.get('error');
+  let sessionReported=false;
+  // INITIAL_SESSION is emitted by Supabase once its storage/OAuth restore completes.
+  // Do not call getSession() followed by getUser(): both may wait for a token
+  // refresh and unnecessarily serialize startup.
+  const fallback=setTimeout(()=>{
+    if(sessionReported)return;
+    sessionReported=true;
+    if(!S.user) {
+      renderAuth();
+      console.warn('Supabase session restore exceeded 5 seconds; sign-in remains available.');
+    } else if(!S.me) {
+      S.bootError='Your account is taking longer than expected to connect. Retry when online.';
+      renderProfileLoading();
+    }
+  },5000);
   db.auth.onAuthStateChange((event,session)=>{
-    // All Supabase/database calls MUST happen outside this callback to avoid auth lock deadlocks.
+    // Never call Supabase asynchronously inside this auth callback; defer work.
+    if(event==='INITIAL_SESSION'||event==='SIGNED_IN'||event==='SIGNED_OUT'||event==='PASSWORD_RECOVERY'){
+      sessionReported=true;clearTimeout(fallback);
+    }
     setTimeout(()=>{
       if(event==='PASSWORD_RECOVERY'){
-        if(session?.user)bootstrapUser(session.user).then(()=>showModal('password')).catch(onError);
+        if(session?.user)void bootstrapUser(session.user).then(()=>showModal('password')).catch(onError);
         return;
       }
       if(event==='SIGNED_OUT'){
@@ -1597,26 +1653,17 @@ async function initialize() {
         if(S.chatChannel){void db.removeChannel(S.chatChannel);S.chatChannel=null;}
         S.user=null;S.me=null;S.bootError=null;render();return;
       }
-      if(session?.user&&(!S.user||S.user.id!==session.user.id))void bootstrapUser(session.user);
+      if(session?.user&&(!S.user||S.user.id!==session.user.id)) {
+        void bootstrapUser(session.user).catch(err=>{onError(err);S.bootError=friendlyAuthError(err);renderProfileLoading();});
+      }else if(event==='INITIAL_SESSION'&&!session?.user&&!S.user){
+        renderAuth();
+      }
     },0);
   });
-  if(oauthError){
-    // The OAuth provider can redirect with an error before a Supabase session exists.
+  if(oauthError) {
     history.replaceState(history.state,'',AUTH_REDIRECT);
-    renderAuth();onError(Error(oauthError));return;
-  }
-  try {
-    const {data,error}=await db.auth.getSession();if(error)throw error;
-    if(data?.session){
-      // getSession is local storage; getUser validates the identity with Supabase Auth.
-      const checked=await db.auth.getUser();if(checked.error)throw checked.error;
-      if(checked.data?.user)await bootstrapUser(checked.data.user);
-      else renderAuth();
-    } else if(!S.user) renderAuth();
-  } catch(e){
-    onError(e);
-    if(!S.user)renderAuth();
-    else {S.bootError=friendlyAuthError(e);renderProfileLoading();}
+    clearTimeout(fallback);sessionReported=true;
+    renderAuth();onError(Error(oauthError));
   }
 }
 initialize();

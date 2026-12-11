@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const required=['index.html','vite.config.js','src/main.jsx','src/App.jsx','src/legacy/social-engine.js','src/styles.css','public/manifest.json','public/sw.js','public/pwa.js','public/icon-192.png','public/icon-512.png','public/icon-maskable-512.png'];
 for(const f of required)assert.ok(existsSync(f),`Missing ${f}`);
 const config=readFileSync('vite.config.js','utf8');
-assert.match(config,/base:\s*['"]\/Vibra\/['"]/);
+assert.match(config,/onVercel\s*\?\s*['"]\/['"]\s*:\s*['"]\/Vibra\/['"]/);
 const man=JSON.parse(readFileSync('public/manifest.json','utf8'));
 assert.equal(man.start_url,'/Vibra/');
 assert.equal(man.scope,'/Vibra/');

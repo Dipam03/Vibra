@@ -1,0 +1,25 @@
+name: Verify Vibra fast-session React build
+on:
+  push:
+    branches: [react-v4-2-fast-session]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - name: Vercel root build
+        run: |
+          VERCEL=1 npm run build
+          node --input-type=module -e "import fs from 'node:fs';const m=JSON.parse(fs.readFileSync('dist/manifest.json'));if(m.start_url!=='/'||m.scope!=='/')process.exit(1)"
+      - name: GitHub Pages subfolder build
+        run: |
+          npm run build
+          node --input-type=module -e "import fs from 'node:fs';const m=JSON.parse(fs.readFileSync('dist/manifest.json'));if(m.start_url!=='/Vibra/')process.exit(1)"
