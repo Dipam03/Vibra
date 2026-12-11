@@ -1,0 +1,38 @@
+name: Diagnose Vibra Supabase DNS
+on:
+  push:
+    branches: [react-v4-2-fast-session]
+    paths: [.github/workflows/supabase-dns-check.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check DNS and Auth reachability (no credentials)
+        run: |
+          python3 - <<'PY'
+          import socket, urllib.request, json
+          hosts=['xzbrtvhmfugpesmyshae.supabase.co','zmehqxvvvhakfpavykds.supabase.co','supabase.co']
+          for host in hosts:
+            print('HOST',host,flush=True)
+            try:
+              ips=sorted({a[4][0] for a in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)})
+              print('RESOLVED',','.join(ips[:5]),flush=True)
+            except Exception as e:
+              print('DNS_FAILED',repr(e),flush=True)
+            try:
+              with urllib.request.urlopen('https://dns.google/resolve?name='+host+'&type=A',timeout=8) as r:
+                data=json.load(r)
+              print('GOOGLE_DNS_STATUS',data.get('Status'),'ANSWERS',[a.get('data') for a in data.get('Answer',[]) if a.get('type')==1],flush=True)
+            except Exception as e:
+              print('DNS_GOOGLE_UNAVAILABLE',repr(e),flush=True)
+            if host.startswith('xzbr'):
+              try:
+                with urllib.request.urlopen('https://'+host+'/auth/v1/health',timeout=8) as r:
+                  print('AUTH_HEALTH_HTTP',r.status,flush=True)
+              except Exception as e:
+                print('AUTH_HEALTH_ERROR',repr(e),flush=True)
+          PY
