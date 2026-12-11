@@ -1,0 +1,6 @@
+.vibra-connection-alert{position:fixed;z-index:5000;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;max-width:560px;margin:0 auto;display:grid;gap:9px;padding:14px 15px;border:1px solid #f04452;border-radius:14px;background:#18191c;color:#fff;font:500 13px/1.45 system-ui,-apple-system,sans-serif;box-shadow:0 8px 35px #0006}
+.vibra-connection-alert strong{font-size:15px}
+.vibra-connection-alert span{opacity:.9}
+.vibra-connection-buttons{display:flex;flex-wrap:wrap;gap:10px}
+.vibra-connection-buttons button,.vibra-connection-buttons a{border:1px solid #666;border-radius:10px;background:#25262b;color:#fff;padding:8px 12px;font:600 12px system-ui;text-decoration:none;cursor:pointer}
+.vibra-connection-buttons button{background:#d22e3e;border-color:#d22e3e}
