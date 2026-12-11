@@ -8,6 +8,11 @@ const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-
 const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || window.VIBRA_CONFIG || {};
 const ready = !!normalizePublicConfig(config);
 const AUTH_REDIRECT=authRedirectUrl(location.origin);
+// Email confirmations, password-reset emails, and OAuth callbacks always return
+// to the one stable production origin, regardless of preview/GitHub Pages host.
+// This exact URL must also be allowed by Supabase Auth -> URL Configuration.
+// Supabase's default Site URL (localhost:3000) cannot be fixed in browser code.
+const EMAIL_CONFIRM_REDIRECT='https://vibra-tawny.vercel.app/';
 
 const sdkLoadError = null;
 const db = ready ? createClient(config.supabaseUrl, config.supabasePublishableKey, {
@@ -1409,10 +1414,10 @@ document.addEventListener('click', async e=>{
       case 'forgot-password': {
         const email=document.querySelector('[name=email]')?.value?.trim();
         if(!email)throw Error('Enter your email address first');
-        const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:AUTH_REDIRECT});if(error)throw error;
+        const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:EMAIL_CONFIRM_REDIRECT});if(error)throw error;
         toast('Password reset link sent, if the account exists');break;
       }
-      case 'google-auth': {const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:AUTH_REDIRECT}});if(error)throw error;break;}
+      case 'google-auth': {const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:EMAIL_CONFIRM_REDIRECT}});if(error)throw error;break;}
       case 'nav':await navigate(btn.dataset.view||'home');break;
       case 'open-reel':await openReelFromPost(id);break;
       case 'reel-tag':await showReelsForHashtag(btn.dataset.tag||'');break;
@@ -1498,7 +1503,7 @@ document.addEventListener('submit',async e=>{
         // A new visitor is anonymous: profiles are readable only after authentication.
         // Never query a protected table before signUp; the auth.users trigger creates
         // the profile and resolves username collisions to a unique fallback safely.
-        const {data,error}=await db.auth.signUp({email,password,options:{data:{username,display_name:String(values.get('display_name')||'').trim()},emailRedirectTo:AUTH_REDIRECT}});
+        const {data,error}=await db.auth.signUp({email,password,options:{data:{username,display_name:String(values.get('display_name')||'').trim()},emailRedirectTo:EMAIL_CONFIRM_REDIRECT}});
         if(error)throw error;
         if(!data.session){toast('Check your email inbox and confirm your address before logging in');S.authMode='login';render();}
         else await bootstrapUser(data.user);
