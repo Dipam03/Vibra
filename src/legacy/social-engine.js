@@ -1495,8 +1495,9 @@ document.addEventListener('submit',async e=>{
       if(S.authMode==='signup'){
         const username=String(values.get('username')||'').trim().toLowerCase();
         if(!/^[a-z0-9_]{3,24}$/.test(username))throw Error('Username must be 3–24 letters, digits, or underscores');
-        const {data:existing,error:lookupError}=await db.from('profiles').select('id').eq('username',username).maybeSingle();
-        if(lookupError)throw lookupError;if(existing)throw Error('Username already taken');
+        // A new visitor is anonymous: profiles are readable only after authentication.
+        // Never query a protected table before signUp; the auth.users trigger creates
+        // the profile and resolves username collisions to a unique fallback safely.
         const {data,error}=await db.auth.signUp({email,password,options:{data:{username,display_name:String(values.get('display_name')||'').trim()},emailRedirectTo:AUTH_REDIRECT}});
         if(error)throw error;
         if(!data.session){toast('Check your email inbox and confirm your address before logging in');S.authMode='login';render();}
