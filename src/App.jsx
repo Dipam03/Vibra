@@ -1,4 +1,6 @@
 import React, {useEffect, useState} from 'react';
+import SupabaseConnectivityNotice from './components/SupabaseConnectivityNotice.jsx';
+import './supabase-connectivity.css';
 import {flushSync} from 'react-dom';
 import {TopHeader,BottomNav,LegacySidebar,LegacyRightRail} from './components/ReactChrome.jsx';
 import {Screen} from './components/Screens.jsx';
@@ -45,6 +47,7 @@ export default function App(){
     return ()=>{mounted=false;delete window.__VIBRA_REACT_RENDER__;};
   },[]);
   return <div id="app">
+    <SupabaseConnectivityNotice />
     {model.kind==='loading' && <LoadingScreen/>}
     {model.kind==='error' && <main className="loading-screen"><div className="logo-mark">v.</div><h2>Something went wrong</h2><p>{model.message}</p><button className="primary-btn" onClick={()=>window.location.reload()}>Reload</button></main>}
     {model.kind==='html' && <div className="react-html-page" dangerouslySetInnerHTML={{__html:model.html}}/>}
