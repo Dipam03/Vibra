@@ -10,6 +10,7 @@ on:
       - 'scripts/**'
       - 'src/**'
       - 'public/**'
+      - 'firebase/**'
       - 'index.html'
   workflow_dispatch:
 permissions:
@@ -42,29 +43,25 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Verify preserved Vibra social feature source
         run: npm run check
-      - name: Detect Firebase Android configuration
-        env:
-          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.VIBRA_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
+      - name: Validate registered Vibra Android Firebase project
         run: |
-          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "VIBRA_FCM_CONFIGURED=1" >> "$GITHUB_ENV"
-            echo "Firebase credentials configured; enable Android push UI"
-          else
-            echo "VIBRA_FCM_CONFIGURED=0" >> "$GITHUB_ENV"
-            echo "::warning::Firebase config missing. APK remains installable, but remote FCM push is disabled until configured."
-          fi
+          test -s firebase/google-services.json
+          node - <<'NODE'
+          const fs=require('fs');
+          const config=JSON.parse(fs.readFileSync('firebase/google-services.json','utf8'));
+          if(config.project_info?.project_id!=='vibra-e27e4')
+            throw new Error('Incorrect Firebase project');
+          if(!(config.client||[]).some(c=>c.client_info?.android_client_info?.package_name==='com.dipam03.vibra'))
+            throw new Error('Wrong Android package');
+          console.log('Firebase project and Vibra Android package verified');
+          NODE
+          echo "VIBRA_FCM_CONFIGURED=1" >> "$GITHUB_ENV"
       - name: Build bundled Android web assets
         run: npm run android:build
       - name: Generate Capacitor Android Studio project
         run: npx cap add android
-      - name: Add Firebase Android settings when provided
-        env:
-          FIREBASE_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.VIBRA_FIREBASE_GOOGLE_SERVICES_JSON_BASE64 }}
-        run: |
-          if [ -n "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
-            node -e "const f=require('./android/app/google-services.json');const ok=(f.client||[]).some(c=>c.client_info?.android_client_info?.package_name==='com.dipam03.vibra');if(!ok)process.exit(1);"
-          fi
+      - name: Embed public Firebase Android configuration
+        run: cp firebase/google-services.json android/app/google-services.json
       - name: Prepare Android icon and verified OAuth intent filter
         run: python3 scripts/prepare-native-android.py
       - name: Sync built React assets into native project
@@ -75,7 +72,7 @@ jobs:
       - name: Package APK and complete Android Studio sources
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v4.4-debug.apk
-          zip -q -r Vibra-Android-Studio-Project.zip android src public scripts capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
+          zip -q -r Vibra-Android-Studio-Project.zip android src public firebase scripts capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
             -x 'android/.gradle/*' 'android/**/build/*' 'android/build/*'
           test -s Vibra-Android-v4.4-debug.apk
           test -s Vibra-Android-Studio-Project.zip
