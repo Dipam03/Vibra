@@ -65,7 +65,13 @@ Deno.serve(async (request:Request)=>{
   const secret=Deno.env.get("PUSH_DISPATCH_SECRET")||"";
   const firebaseSecret=Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON")||"";
   const supabaseUrl=Deno.env.get("SUPABASE_URL")||"";
-  const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
+  let serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
+  // New Supabase projects also expose secret keys as a JSON map.
+  // Use a server-only default key when no legacy service-role key exists.
+  if (!serviceKey) {
+    try { serviceKey=JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}").default||""; }
+    catch { serviceKey=""; }
+  }
   if(!secret||!firebaseSecret||!supabaseUrl||!serviceKey)
     return json(503,{error:"FCM not configured; no notifications dispatched"});
   if(!await sameSecret(request.headers.get("x-vibra-push-secret")||"",secret))
