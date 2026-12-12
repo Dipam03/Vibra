@@ -1,7 +1,7 @@
 {
   "name": "vibra-react",
   "private": true,
-  "version": "5.0.0",
+  "version": "5.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -13,7 +13,7 @@
     "android:open": "cap open android"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.95.0",
+    "@supabase/supabase-js": "2.95.1",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@capacitor/core": "8.0.0",

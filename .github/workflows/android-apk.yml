@@ -39,7 +39,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.1.0'
       - name: Install React and Capacitor dependencies
         run: npm install --no-audit --no-fund
       - name: Verify preserved Vibra social feature source
@@ -69,31 +69,32 @@ jobs:
         run: npx cap sync android
       - name: Compile and debug-sign APK
         working-directory: android
-        run: bash ./gradlew assembleDebug --no-daemon
+        run: |
+          bash ./gradlew assembleDebug --no-daemon || (sleep 20 && bash ./gradlew assembleDebug --no-daemon)
       - name: Package APK and complete Android Studio sources
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v5.0-debug.apk
-          zip -q -r Vibra-Android-v5.0-Studio-Project.zip android src public firebase scripts native-android supabase capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
+          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v5.1-debug.apk
+          zip -q -r Vibra-Android-v5.1-Studio-Project.zip android src public firebase scripts native-android supabase capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
             -x 'android/.gradle/*' 'android/**/build/*' 'android/build/*'
-          test -s Vibra-Android-v5.0-debug.apk
-          test -s Vibra-Android-v5.0-Studio-Project.zip
-          sha256sum Vibra-Android-v5.0-debug.apk
+          test -s Vibra-Android-v5.1-debug.apk
+          test -s Vibra-Android-v5.1-Studio-Project.zip
+          sha256sum Vibra-Android-v5.1-debug.apk
       - name: Upload installable APK and Android Studio project
         uses: actions/upload-artifact@v4
         with:
-          name: Vibra-Android-v5.0-Beta
+          name: Vibra-Android-v5.1-Beta
           path: |
-            Vibra-Android-v5.0-debug.apk
-            Vibra-Android-v5.0-Studio-Project.zip
+            Vibra-Android-v5.1-debug.apk
+            Vibra-Android-v5.1-Studio-Project.zip
           if-no-files-found: error
           retention-days: 30
       - name: Publish public beta APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-v5.0-beta >/dev/null 2>&1 || \
-            gh release create android-v5.0-beta --target "$GITHUB_SHA" \
-              --title "Vibra Android v5.0 Beta (debug APK)" --prerelease \
-              --notes "Capacitor Android v5.0 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes message receipts, long-press selection, timed deletion, web-only reach administration and personalized discovery, bounded user-isolated local cache, batch media loading. Includes first-launch notification permission before sign-in; authenticated token registration and no manual enable button. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Not Play Store signed."
-          gh release upload android-v5.0-beta \
-            Vibra-Android-v5.0-debug.apk Vibra-Android-v5.0-Studio-Project.zip --clobber
+          gh release view android-v5.1-beta >/dev/null 2>&1 || \
+            gh release create android-v5.1-beta --target "$GITHUB_SHA" \
+              --title "Vibra Android v5.1 Beta (debug APK)" --prerelease \
+              --notes "Capacitor Android v5.1 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes message receipts, long-press selection, timed deletion, web-only reach administration and personalized discovery, bounded user-isolated local cache, batch media loading. Includes first-launch notification permission before sign-in; authenticated token registration and no manual enable button. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Not Play Store signed."
+          gh release upload android-v5.1-beta \
+            Vibra-Android-v5.1-debug.apk Vibra-Android-v5.1-Studio-Project.zip --clobber
