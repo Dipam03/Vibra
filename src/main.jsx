@@ -4,6 +4,12 @@ import './styles.css';
 import './react.css';
 import App from './App.jsx';
 import './native/androidBridge.js';
+import { Capacitor } from '@capacitor/core';
+
+// Set before first React paint: native APK never shows web install CTA.
+if (__VIBRA_ANDROID_BUILD__ === true || Capacitor.isNativePlatform()) {
+  document.documentElement.classList.add('vibra-native-app');
+}
 
 // The old working config.js is still supported; .env also works at build time.
 const current=window.VIBRA_CONFIG||{};
