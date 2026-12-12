@@ -135,6 +135,19 @@ Deno.serve(async (request:Request)=>{
       return json(503,{error:"Server dispatcher key not available"});
     secret=data;
   }
+  if(request.headers.get("x-vibra-action")==="delivery-receipt"){
+    try{
+      const raw=await request.text();
+      if(raw.length>1600)return json(413,{error:"Receipt too large"});
+      const payload=JSON.parse(raw);
+      if(typeof payload.ticket!=="string")return json(400,{error:"Invalid receipt"});
+      const claim=await verifyReplyTicket(secret,payload.ticket);
+      if(!claim)return json(401,{error:"Receipt expired or invalid"});
+      const {data,error}=await supabase.rpc("vibra_ack_push_delivery",{p_notification:claim.n,p_device_hash:claim.d});
+      if(error||data!==true)return json(409,{error:"Receipt unavailable"});
+      return json(200,{ok:true});
+    }catch{return json(400,{error:"Invalid receipt"});}
+  }
   if(request.headers.get("x-vibra-action")==="direct-reply"){
     // The ticket is scoped to one notification and one active device, not an account login token.
     try{
@@ -191,13 +204,13 @@ Deno.serve(async (request:Request)=>{
       let [title,body]=notificationText(n.kind);
       if(n.kind==="message" && n.message_id){
         const [{data:m,error:mError},{data:profile,error:profileError},{data:c,error:cError}]=await Promise.all([
-          supabase.from("messages").select("id,conversation_id,sender_id,body,media_type,media_path,shared_post_id").eq("id",n.message_id).maybeSingle(),
+          supabase.from("messages").select("id,conversation_id,sender_id,body,media_type,media_path,shared_post_id,hidden_by_recipient").eq("id",n.message_id).maybeSingle(),
           supabase.from("profiles").select("display_name,username").eq("id",n.actor_id).maybeSingle(),
           supabase.from("conversations").select("created_by,recipient_id").eq("id",n.target_id).maybeSingle()
         ]);
         if(mError||profileError||cError)throw Error("Message preview lookup failed");
         const participants=c&&((c.created_by===n.actor_id&&c.recipient_id===n.user_id)||(c.recipient_id===n.actor_id&&c.created_by===n.user_id));
-        if(!m||!participants||m.sender_id!==n.actor_id||m.conversation_id!==n.target_id){
+        if(!m||m.hidden_by_recipient||!participants||m.sender_id!==n.actor_id||m.conversation_id!==n.target_id){
           await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null}).eq("notification_id",row.notification_id);
           skipped++;continue;
         }

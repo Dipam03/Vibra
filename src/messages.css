@@ -72,3 +72,39 @@
  .messages-page .chat-compose{padding:9px 10px;min-height:65px}
  .messages-page .dm-profile-action,.messages-page .back-chat{width:42px;height:42px}
 }
+
+/* Long-press selection and receipt indicators */
+.messages-page .message-bubble[data-message-id]{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:pan-y;cursor:pointer;transition:box-shadow .15s,background .15s}
+.messages-page .message-bubble.dm-selected{outline:2px solid #f38ca0;outline-offset:3px;box-shadow:0 0 0 6px #d6405930}
+.messages-page .dm-selection-header{background:var(--surface);border-bottom:1px solid #d6405960}
+.messages-page .dm-selection-count{font-size:15px;font-weight:700;flex:1}
+.messages-page .dm-delete-action{color:#fa778c}
+.messages-page .dm-tick{display:inline-flex;align-items:center;justify-content:center;line-height:1;color:#ffffffcf}
+.messages-page .dm-tick.seen{color:#63d2ff;filter:drop-shadow(0 0 1px #072d52)}
+.dm-info-dialog{max-width:380px}
+.dm-info-preview{margin:0 18px 16px;padding:13px 15px;border-radius:15px;background:var(--surface);white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;max-height:110px;overflow:auto}
+.dm-info-rows{padding:0 18px 18px;display:grid;gap:0}
+.dm-info-rows>div{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:15px 0;border-bottom:1px solid var(--line);font-size:13px}
+.dm-info-rows>div span{color:var(--muted)}.dm-info-rows>div strong{text-align:right;font-size:12px}
+.dm-delete-options{display:grid;gap:12px;padding:5px 18px 22px}
+.dm-delete-options button{min-height:46px;border-radius:13px}
+.dm-delete-options p{font-size:12px;color:var(--muted);line-height:1.5;margin:0}
+.dm-delete-options .dm-delete-everyone{background:#b72b45;color:white}
+
+/* Admin reach manager, only rendered after the verified server authorization check. */
+.reach-admin-dialog{width:min(100%,620px);max-height:90dvh;overflow:auto}
+.reach-admin-intro{padding:6px 20px 16px;color:var(--muted);font-size:13px;line-height:1.6}
+.reach-admin-intro strong{color:var(--text);font-size:15px}
+.reach-admin-intro p{margin:6px 0 13px}
+.reach-admin-intro form{display:flex;gap:8px}
+.reach-admin-intro input,.reach-admin-controls input{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:10px 12px;font-size:16px}
+.reach-admin-intro input{flex:1}
+.reach-admin-list{padding:0 16px 20px;display:grid;gap:10px}
+.reach-admin-account{border:1px solid var(--line);border-radius:15px;background:var(--surface);padding:15px;display:grid;gap:11px}
+.reach-admin-account strong{display:block;font-size:15px}.reach-admin-account small{color:var(--muted)}
+.reach-progress{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+.reach-meter{height:7px;background:var(--panel);border-radius:10px;overflow:hidden}
+.reach-meter span{height:100%;display:block;background:#d64059}
+.reach-admin-controls{display:flex;gap:10px;align-items:flex-end}
+.reach-admin-controls label{flex:1;min-width:0;display:grid;gap:5px;font-size:12px;color:var(--muted)}
+.reach-admin-controls button{height:44px;min-width:72px}

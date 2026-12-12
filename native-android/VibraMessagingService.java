@@ -36,6 +36,27 @@ public class VibraMessagingService extends MessagingService {
             .putExtra("body", data.get("body"))
             .putExtra("reply_ticket", data.get("reply_ticket"));
         showMessage(this, reply, null, true, false);
+        acknowledgeDelivery(data.get("reply_ticket"));
+    }
+
+    // A delivery receipt comes from the device actually receiving the FCM data;
+    // Firebase accepting a send request is not enough to mark it delivered.
+    private void acknowledgeDelivery(String ticket) {
+        if (ticket == null || ticket.length() > 800) return;
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL("https://azkkitaakozolkwwjyqn.supabase.co/functions/v1/vibra-push-dispatch").openConnection();
+            c.setRequestMethod("POST"); c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(2000); c.setReadTimeout(2500); c.setDoOutput(true);
+            c.setRequestProperty("Content-Type","application/json; charset=UTF-8");
+            c.setRequestProperty("x-vibra-action","delivery-receipt");
+            byte[] body = new org.json.JSONObject().put("ticket",ticket).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(body.length);
+            try (java.io.OutputStream out=c.getOutputStream()) {out.write(body);}
+            c.getResponseCode();
+        } catch (Exception ignored) {
+            // App synchronization can acknowledge delivery later if the network is offline.
+        } finally { if(c!=null)c.disconnect(); }
     }
 
     static boolean validId(String id) {

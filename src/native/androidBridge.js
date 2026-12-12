@@ -34,6 +34,8 @@ if (Capacitor.isNativePlatform()) {
       const close=document.querySelector('[data-action="close-modal"], [data-action="close-story"]');
       if (close) { close.click(); return; }
     }
+    const clearSelection=document.querySelector('[data-action="dm-clear-selection"]');
+    if(clearSelection){clearSelection.click();return;}
     const backChat=document.querySelector('.view-messages [data-action="close-chat"]');
     if(backChat){backChat.click();return;}
     const shell=document.querySelector('.app-shell');
