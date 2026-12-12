@@ -1,0 +1,145 @@
+// Vibra Android v4.4: FCM HTTP v1 dispatcher.
+// Server-only. No Google private key or Supabase service-role key is embedded in the APK.
+// Required Edge Function secrets: FIREBASE_SERVICE_ACCOUNT_JSON, PUSH_DISPATCH_SECRET.
+// Supabase injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY automatically.
+import { createClient } from "npm:@supabase/supabase-js@2.95.0";
+
+const json = (status: number, payload: unknown) =>
+  new Response(JSON.stringify(payload), { status, headers: {"content-type":"application/json","cache-control":"no-store"} });
+
+async function sameSecret(a: string, b: string) {
+  if (!a || !b) return false;
+  const digest=async (str:string)=>new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(str)));
+  const [left,right]=await Promise.all([digest(a),digest(b)]);
+  let mismatch=0;
+  for(let i=0;i<left.length;i++)mismatch|=left[i]^right[i];
+  return mismatch===0;
+}
+function base64url(bytes: Uint8Array) {
+  let bin="";
+  for(const x of bytes)bin+=String.fromCharCode(x);
+  return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"");
+}
+async function firebaseAccessToken(service: Record<string,string>) {
+  if(!service.client_email || !service.private_key || !service.project_id)throw Error("Incomplete Firebase service account");
+  const pem=service.private_key.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,"");
+  const bytes=Uint8Array.from(atob(pem), c=>c.charCodeAt(0));
+  const key=await crypto.subtle.importKey("pkcs8",bytes,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+  const now=Math.floor(Date.now()/1000);
+  const head=base64url(new TextEncoder().encode(JSON.stringify({alg:"RS256",typ:"JWT"})));
+  const claims=base64url(new TextEncoder().encode(JSON.stringify({
+    iss:service.client_email,sub:service.client_email,
+    scope:"https://www.googleapis.com/auth/firebase.messaging",
+    aud:service.token_uri||"https://oauth2.googleapis.com/token",
+    iat:now,exp:now+3600
+  })));
+  const raw=head+"."+claims;
+  const sig=new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,new TextEncoder().encode(raw)));
+  const assertion=raw+"."+base64url(sig);
+  const body=new URLSearchParams({
+    grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",
+    assertion
+  });
+  const res=await fetch(service.token_uri||"https://oauth2.googleapis.com/token",{
+    method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body
+  });
+  const data=await res.json();
+  if(!res.ok||typeof data.access_token!=="string")throw Error("Firebase OAuth token unavailable: "+res.status);
+  return data.access_token as string;
+}
+function notificationText(kind:string) {
+  switch(kind) {
+    case "message":return ["New message","Someone sent you a message on Vibra."];
+    case "like":return ["New like","Someone liked your post on Vibra."];
+    case "comment":return ["New comment","Someone commented on your post."];
+    case "follow":return ["New follower","Someone started following you."];
+    case "follow_request":return ["Follow request","Someone requested to follow you."];
+    case "follow_accept":return ["Follow accepted","Your follow request was accepted."];
+    default:return ["Vibra activity","You have a new notification."];
+  }
+}
+type Queue = { notification_id:string; user_id:string; kind:string; attempts:number; last_attempt_at:string|null };
+
+Deno.serve(async (request:Request)=>{
+  if(request.method!=="POST")return json(405,{error:"Method not allowed"});
+  const secret=Deno.env.get("PUSH_DISPATCH_SECRET")||"";
+  const firebaseSecret=Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON")||"";
+  const supabaseUrl=Deno.env.get("SUPABASE_URL")||"";
+  const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
+  if(!secret||!firebaseSecret||!supabaseUrl||!serviceKey)
+    return json(503,{error:"FCM not configured; no notifications dispatched"});
+  if(!await sameSecret(request.headers.get("x-vibra-push-secret")||"",secret))
+    return json(401,{error:"Unauthorized"});
+  const supabase=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
+  let account:Record<string,string>;
+  try {account=JSON.parse(firebaseSecret);if(!account.project_id)throw Error("Missing project ID");}
+  catch{return json(503,{error:"Firebase service account JSON not available"})}
+  let accessToken:string;
+  try {accessToken=await firebaseAccessToken(account);}
+  catch(error){console.error("FCM authorization error",String(error));return json(503,{error:"Firebase authorization failed"})}
+  const {data:queue,error:queueError}=await supabase.from("push_dispatch_queue")
+    .select("notification_id,user_id,kind,attempts,last_attempt_at")
+    .is("completed_at",null).lt("attempts",5)
+    .order("created_at",{ascending:true}).limit(40);
+  if(queueError) return json(500,{error:"Cannot read push queue"});
+  let sent=0,failed=0,skipped=0;
+  for(const row of (queue||[]) as Queue[]){
+    // Claim this row for one worker; retry only after a 90-second timeout.
+    const stale=new Date(Date.now()-90000).toISOString();
+    if(row.last_attempt_at && row.last_attempt_at>stale)continue;
+    let claim=supabase.from("push_dispatch_queue")
+      .update({attempts:row.attempts+1,last_attempt_at:new Date().toISOString()})
+      .eq("notification_id",row.notification_id).eq("attempts",row.attempts)
+      .is("completed_at",null);
+    claim=row.last_attempt_at?claim.lt("last_attempt_at",stale):claim.is("last_attempt_at",null);
+    const {data:claimed,error:claimError}=await claim.select("notification_id").maybeSingle();
+    if(claimError||!claimed)continue;
+    try {
+      const [{data:n,error:nError},{data:p},{data:devices,error:devError}]=await Promise.all([
+        supabase.from("notifications").select("id,user_id,actor_id,target_id,kind").eq("id",row.notification_id).eq("user_id",row.user_id).maybeSingle(),
+        supabase.from("push_preferences").select("enabled,messages,likes,comments,follows").eq("user_id",row.user_id).maybeSingle(),
+        supabase.from("push_devices").select("token").eq("user_id",row.user_id).eq("platform","android").limit(15)
+      ]);
+      if(nError||devError)throw Error("Notification lookup failed");
+      const prefKind=(["follow","follow_request","follow_accept"].includes(row.kind))?"follows":
+        row.kind==="message"?"messages":row.kind==="like"?"likes":"comments";
+      if(!n||p&&(p.enabled===false||p[prefKind]===false)||!devices?.length) {
+        await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null})
+          .eq("notification_id",row.notification_id);
+        skipped++;continue;
+      }
+      const [title,body]=notificationText(n.kind);
+      let transient=false;
+      for(const device of devices){
+        const res=await fetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(account.project_id)+"/messages:send",{
+          method:"POST",
+          headers:{"authorization":"Bearer "+accessToken,"content-type":"application/json"},
+          body:JSON.stringify({message:{
+            token:device.token,
+            notification:{title,body},
+            data:{
+              notification_id:String(n.id),
+              kind:String(n.kind),
+              target_id:String(n.target_id||""),
+              actor_id:String(n.actor_id||"")
+            },
+            android:{priority:"high",notification:{channel_id:"vibra_activity"}}
+          }})
+        });
+        if(res.ok){sent++;continue;}
+        const payload=await res.text();
+        if(res.status===404 || (res.status===400 && payload.includes("UNREGISTERED"))) {
+          await supabase.from("push_devices").delete().eq("user_id",row.user_id).eq("token",device.token);
+        } else {transient=true; console.warn("FCM delivery error",res.status,payload.slice(0,180));}
+      }
+      if(transient)throw Error("FCM temporary delivery failure");
+      await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null})
+        .eq("notification_id",row.notification_id);
+    } catch(e) {
+      failed++;
+      await supabase.from("push_dispatch_queue").update({last_error:String(e).slice(0,300)})
+        .eq("notification_id",row.notification_id);
+    }
+  }
+  return json(200,{processed:(queue||[]).length,sent,failed,skipped});
+});
