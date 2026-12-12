@@ -4,7 +4,8 @@ import {readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 
 const onVercel=process.env.VERCEL==='1'||Boolean(process.env.VERCEL_ENV);
-const base=onVercel?'/':'/Vibra/';
+const onAndroid=process.env.VIBRA_ANDROID==='1';
+const base=onAndroid?'./':onVercel?'/':'/Vibra/';
 // Each host gets a valid standalone PWA scope; no /Vibra/ URLs on Vercel.
 function adjustManifest(){
   return {name:'vibra-manifest-base',closeBundle(){
@@ -17,7 +18,13 @@ function adjustManifest(){
   }};
 }
 export default defineConfig({
-  plugins:[react(),adjustManifest()],
+  plugins:[react(),adjustManifest(),{
+    name:'vibra-android-html',
+    transformIndexHtml(html) {
+      // Installed Capacitor apps use the native shell, not web PWA install UI.
+      return onAndroid ? html.replace(/<script[^>]*pwa\.js[^>]*><\/script>/i,'') : html;
+    }
+  }],
   base,
   build:{outDir:'dist',emptyOutDir:true}
 });
