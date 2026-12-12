@@ -9,3 +9,12 @@
   .app-shell.view-reels .react-feature-surface { height:100%; }
   .mobile-bottom { z-index:35; }
 }
+
+/* Native Vibra is already installed. A fail-safe for any React, legacy or future install CTA. */
+html.vibra-native-app [data-action="install-app"],
+html.vibra-native-app [data-vibra-install],
+html.vibra-native-app .mobile-install-btn,
+html.vibra-native-app .install-nav,
+html.vibra-native-app .auth-install {
+  display: none !important;
+}
