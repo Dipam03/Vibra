@@ -1,7 +1,9 @@
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
+import { initNativePush } from './pushNotifications.js';
 
 if (Capacitor.isNativePlatform()) {
+  void initNativePush().catch(error=>console.warn('Android notifications unavailable:',error));
   // Keep OAuth callbacks if Android opens a new Activity while the React
   // feature controller is still importing.
   const deliver = (url) => {
