@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "367011481332",
+    "project_id": "vibra-e27e4",
+    "storage_bucket": "vibra-e27e4.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:367011481332:android:93c136161d44fa308380a1",
+        "android_client_info": {
+          "package_name": "com.dipam03.vibra"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyClXOyyB59jJtfrXC-4Fn8earUHCE4DgXk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
