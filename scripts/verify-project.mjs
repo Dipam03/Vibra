@@ -37,7 +37,7 @@ assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/
 assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
 assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
 assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
-assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v5.1-debug.apk'),'Website install should download actual APK');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v5.2-debug.apk'),'Website install should download actual APK');
 
 const push=readFileSync('src/native/pushNotifications.js','utf8');
 const app=readFileSync('src/App.jsx','utf8');
@@ -63,3 +63,6 @@ await import('./test-fast-cache.mjs');
 
 for(const name of ['vibra_report','vibra_review_case','vibra_support_open','vibra_staff_set','vibra_ads_google','reel-comment-sheet']) assert.ok(js.includes(name),`Missing ${name}`);
 assert.ok(readFileSync('src/legacy/moderation.css','utf8').includes('reel-comment-backdrop'));
+
+assert.ok(js.includes('studio-shell')&&js.includes('getReelSheetRect')&&js.includes('studioIsOpen'),'Full viewport Studio and measured Reel sheet missing');
+await import('./test-studio-layout.mjs');

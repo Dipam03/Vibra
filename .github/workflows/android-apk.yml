@@ -73,28 +73,48 @@ jobs:
           bash ./gradlew assembleDebug --no-daemon || (sleep 20 && bash ./gradlew assembleDebug --no-daemon)
       - name: Package APK and complete Android Studio sources
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v5.1-debug.apk
-          zip -q -r Vibra-Android-v5.1-Studio-Project.zip android src public firebase scripts native-android supabase capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
+          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v5.2-debug.apk
+          zip -q -r Vibra-Android-v5.2-Studio-Project.zip android src public firebase scripts native-android supabase capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
             -x 'android/.gradle/*' 'android/**/build/*' 'android/build/*'
-          test -s Vibra-Android-v5.1-debug.apk
-          test -s Vibra-Android-v5.1-Studio-Project.zip
-          sha256sum Vibra-Android-v5.1-debug.apk
+          test -s Vibra-Android-v5.2-debug.apk
+          test -s Vibra-Android-v5.2-Studio-Project.zip
+          sha256sum Vibra-Android-v5.2-debug.apk
       - name: Upload installable APK and Android Studio project
         uses: actions/upload-artifact@v4
         with:
-          name: Vibra-Android-v5.1-Beta
+          name: Vibra-Android-v5.2-Beta
           path: |
-            Vibra-Android-v5.1-debug.apk
-            Vibra-Android-v5.1-Studio-Project.zip
+            Vibra-Android-v5.2-debug.apk
+            Vibra-Android-v5.2-Studio-Project.zip
           if-no-files-found: error
           retention-days: 30
       - name: Publish public beta APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-v5.1-beta >/dev/null 2>&1 || \
-            gh release create android-v5.1-beta --target "$GITHUB_SHA" \
-              --title "Vibra Android v5.1 Beta (debug APK)" --prerelease \
-              --notes "Capacitor Android v5.1 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes message receipts, long-press selection, timed deletion, web-only reach administration and personalized discovery, bounded user-isolated local cache, batch media loading. Includes first-launch notification permission before sign-in; authenticated token registration and no manual enable button. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Adds report moderation, support, sponsored ads and native audio-on Reels. Not Play Store signed."
-          gh release upload android-v5.1-beta \
-            Vibra-Android-v5.1-debug.apk Vibra-Android-v5.1-Studio-Project.zip --clobber
+          gh release view android-v5.2-beta >/dev/null 2>&1 || \
+            gh release create android-v5.2-beta --target "$GITHUB_SHA" \
+              --title "Vibra Android v5.2 Beta (debug APK)" --prerelease \
+              --notes "Capacitor Android v5.2 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes message receipts, long-press selection, timed deletion, web-only reach administration and personalized discovery, bounded user-isolated local cache, batch media loading. Includes first-launch notification permission before sign-in; authenticated token registration and no manual enable button. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Adds full-viewport web Studio, responsive Reel comments, report moderation, support and native audio-on Reels. Not Play Store signed."
+          gh release upload android-v5.2-beta \
+            Vibra-Android-v5.2-debug.apk Vibra-Android-v5.2-Studio-Project.zip --clobber
+
+  browser-layout:
+    name: Test responsive Studio and Reel sheet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test runner
+        run: npm install --no-save --no-audit --no-fund playwright
+      - name: Test measured layout in Chromium
+        run: |
+          if command -v google-chrome >/dev/null; then
+            CHROME_BIN=$(command -v google-chrome) node scripts/test-studio-browser.mjs
+          else
+            npx playwright install chromium
+            node scripts/test-studio-browser.mjs
+          fi

@@ -1,3 +1,4 @@
+import {getReelSheetRect} from '../lib/reel-sheet-layout.js';
 import './moderation.css';
 /* Vibra original feature engine, retained during Vite/React migration.
    Existing Supabase social actions and RLS-integrated workflows remain intact.
@@ -63,6 +64,10 @@ function resetFastCache({disk=false}={}){
 function invalidateDiscovery(){S.viewFresh.clear();S.cachedFeed=false;try{clearSnapshots(localStorage);}catch{}}
 
 const ICON_PATHS = {
+  'target':'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  'history':'<path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2"/>',
+  'megaphone':'<path d="m3 9 13-5v16L3 15zM7 16l2 5h3l-2-5M19 9l2-1m-2 8 2 1"/>',
+  'refresh-cw':'<path d="M20 11a8 8 0 0 0-13.5-5.8L3 9m0-5v5h5m-4 4a8 8 0 0 0 13.5 5.8L21 15m0 5v-5h-5"/>',
   'flag':'<path d="M4 22V3m0 1c5-4 10 4 16 0v12c-6 4-11-4-16 0"/>',
   'house':'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-8h6v8"/>',
   'search':'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
@@ -419,21 +424,21 @@ function render() {
   if (S.view==='reels' && !S.loading && document.querySelector('.app-shell.view-reels .reel-item')) captureReelPlayback();
   if (!ready) { renderSetup(); return; }
   if (!db) { renderSdkError(); return; }
-  if (!S.user) { previousFrame=null;renderAuth(); return; }
+  if (!S.user) { previousFrame=null;renderAuth();syncOverlayLayout(); return; }
   if (!S.me) { previousFrame=null;renderProfileLoading(); return; }
   const frame={
     kind:'app', view:S.view, loading:!!S.loading,
     sidebar:sidebar(), rightRail:rightRail(), screen:screen(), modal:modalMarkup(),
     meAvatar:avatar(S.me,'xs'), username:S.me?.username||'member', unread:unreadCount(), chatUnread:chatUnreadCount()
   };
-  if(previousFrame&&Object.keys(frame).every(k=>frame[k]===previousFrame[k])&&document.querySelector('.app-shell'))return;
+  if(previousFrame&&Object.keys(frame).every(k=>frame[k]===previousFrame[k])&&document.querySelector('.app-shell')){syncOverlayLayout();return;}
   previousFrame=frame;
   if (typeof window.__VIBRA_REACT_RENDER__==='function') window.__VIBRA_REACT_RENDER__(frame);
   else {
     // Non-React fallback useful for integration diagnostics.
     app.innerHTML=`<div class="app-shell view-${S.view}">${frame.sidebar}<div class="center-panel"><header class="mobile-header"><button class="brand" data-action="nav" data-view="home">Vibra</button></header><div class="screen" id="screen">${frame.screen}</div></div>${frame.rightRail}${mobileNav()}<div id="modal-root">${frame.modal}</div></div>`;
   }
-  icons(); restoreReelViewport(); void hydrateMedia(app); installPostObserver(); mountGoogleAd(); window.VibraInstall?.refresh?.();
+  icons(); restoreReelViewport(); syncOverlayLayout(); void hydrateMedia(app); installPostObserver(); mountGoogleAd(); window.VibraInstall?.refresh?.();
 }
 function sidebar() {
   const tabs=[['home','house','Home'],['search','search','Search'],['explore','compass','Explore'],['reels','clapperboard','Reels'],['messages','send','Messages'],['notifications','heart','Notifications'],['create','square-plus','Create'],['profile','circle-user-round','Profile']];
@@ -673,7 +678,7 @@ function installReelObserver() {
 function peopleInsightMarkup(people, fallback) {
   return `<div class="insights-people">${people.length?people.map(p=>`<button type="button" class="insight-person" data-action="profile" data-id="${a(p.id)}">${avatar(p,'sm')}<span><strong>@${h(p.username)}</strong><small>${h(name(p))}</small></span>${I('chevron-right',16)}</button>`).join(''):`<p class="muted small">${h(fallback)}</p>`}</div>`;
 }
-function resetModerationState(){S.staffOwner=false;S.relationsLoaded=false;S.followBackBusy=new Set();S.dashboardTab='reach';S.cases=[];S.staffList=[];S.tickets=[];S.ticket=null;S.ticketMessages=[];S.ads=[];S.googleAds=null;S.adminAds=[];S.accountModeration={strikes:0,cases:[]};S.adminHistory=false;S.googleAdNode=null;S.moderationCheckedAt=0;}
+function resetModerationState(){S.staffOwner=false;S.dashboardRequest=(S.dashboardRequest||0)+1;S.dashboardLoading=false;S.dashboardError='';S.relationsLoaded=false;S.followBackBusy=new Set();S.dashboardTab='reach';S.cases=[];S.staffList=[];S.tickets=[];S.ticket=null;S.ticketMessages=[];S.ads=[];S.googleAds=null;S.adminAds=[];S.accountModeration={strikes:0,cases:[]};S.adminHistory=false;S.googleAdNode=null;S.moderationCheckedAt=0;}
 function suspended(){return Date.parse(S.accountModeration?.suspended_until||'')>Date.now();}
 function pendingPost(id){return S.accountModeration?.cases?.some(c=>c.id===id&&c.status==='hidden');}
 async function modRpc(name,args={}){const owner=uid();const r=await db.rpc(name,args);if(owner!==uid())throw Error('Account changed');if(r.error)throw r.error;return r.data;}
@@ -708,13 +713,27 @@ function mountGoogleAd(){
 }
 function moderationNotice(){const m=S.accountModeration||{};return `<div class="mod-account"><strong>Account status</strong><p>${suspended()?`Suspended until ${h(new Date(m.suspended_until).toLocaleDateString())}. Posting and interactions are disabled.`:`${Number(m.strikes)||0} / 7 video strikes`}</p><button class="outline-btn" data-action="support-open">Contact support</button></div>`;}
 function reportMarkup(m,close){return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog mod-panel"><div class="dialog-head"><h2>Report ${m.targetType==='profile'?'account':'content'}</h2>${close}</div><p class="muted">Your report is confidential. Please report only genuine violations.</p><form class="mod-form" data-form="mod-report"><input type="hidden" name="target" value="${a(m.targetId)}"><input type="hidden" name="type" value="${a(m.targetType)}"><label>Reason<select name="reason" required>${[['spam','Spam'],['harassment','Harassment or bullying'],['hate','Hate speech'],['sexual','Sexual content'],['violence','Violence'],['copyright','Copyright'],['scam','Scam or fraud'],['other','Other']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label><label>Further details (optional)<textarea name="details" maxlength="1000" rows="3"></textarea></label><button class="primary-btn" type="submit">Submit report</button></form></div></div>`;}
-function dashboardTabs(){return `<div class="mod-tabs">${[['reach','Reach'],['reports','Reports'],['history','Review history'],['support','Customer support'],['ads','Ads'],...(S.staffOwner?[['team','Employees']]:[])].map(([id,n])=>`<button data-action="mod-tab" data-tab="${id}" class="${S.dashboardTab===id?'active':''}">${n}</button>`).join('')}</div>`;}
+function studioItems(){return [['reach','Reach manager','target','Manage additional audience'],['reports','Reports','flag','Review reported content'],['history','Review history','history','Completed decisions'],['support','Customer support','message-circle','Manage support tickets'],['ads','Advertisements','megaphone','Sponsored placements and AdSense'],...(S.staffOwner?[['team','Employees','users','Manage access to Studio']]:[])];}
+function studioIsOpen(){return !IS_NATIVE_ANDROID&&S.reachAdmin&&['reach-admin','mod-dashboard'].includes(S.modal?.type);}
+function studioMetrics(){const t=S.dashboardTab,n=S.adminAccounts||[];let stats=[];
+ if(t==='reach'&&S.adminQuery&&n.length)stats=[['Matching accounts',n.length],['Extra target · matched',n.reduce((sum,p)=>sum+(Number(p.target_accounts)||0),0)],['Extra reached · matched',n.reduce((sum,p)=>sum+(Number(p.reached_accounts)||0),0)]];
+ if(t==='reports')stats=[['Cases loaded',S.cases.length],['Awaiting review',S.cases.filter(c=>c.status==='open').length],['Hidden from public',S.cases.filter(c=>c.status==='hidden').length]];
+ if(t==='history')stats=[['Decisions loaded',S.cases.length],['Approved / dismissed',S.cases.filter(c=>['restored','dismissed'].includes(c.status)).length],['Removed / suspended',S.cases.filter(c=>c.status==='removed').length]];
+ if(t==='support'&&!S.ticket)stats=[['Tickets loaded',S.tickets.length],['Open',S.tickets.filter(x=>x.status==='open').length],['Closed',S.tickets.filter(x=>x.status==='closed').length]];
+ if(t==='ads')stats=[['Sponsored ads',S.adminAds.length],['Active sponsored ads',S.adminAds.filter(x=>x.enabled).length],['Google AdSense',S.adminGoogle?.enabled?'Enabled':'Off']];
+ if(t==='team'&&S.staffOwner)stats=[['Employees',S.staffList.length],['Matching accounts',n.length],['Your role','Owner']];
+ return stats.length?`<div class="studio-metrics">${stats.map(([label,value])=>`<article class="studio-stat"><span>${h(label)}</span><strong>${typeof value==='number'?new Intl.NumberFormat().format(value):h(value)}</strong></article>`).join('')}</div>`:'';
+}
+function studioEmpty(title,description,ic='search'){return `<div class="studio-empty"><span class="studio-empty-icon">${I(ic,27)}</span><h3>${h(title)}</h3><p>${h(description)}</p></div>`;}
+function reachDashboard(){return `<section class="studio-reach-search"><div><span class="studio-kicker">ACCOUNT LOOKUP</span><h3>Find an account</h3><p>Only accounts matching your search are listed. Set additional reach without changing organic reach.</p></div><form data-form="reach-admin-search" class="studio-search-form"><div class="studio-search-input">${I('search',21)}<input name="query" value="${a(S.adminQuery)}" placeholder="Search @username, name or account ID" maxlength="80" aria-label="Search accounts" autocomplete="off"></div><button type="submit" class="primary-btn">Search</button>${S.adminQuery?'<button type="button" class="outline-btn" data-action="studio-clear-reach">Clear</button>':''}</form></section>
+${studioMetrics()}<section class="studio-section"><header class="studio-section-heading"><div><h3>${S.adminQuery?'Search results':'Account results'}</h3><p>Additional unique-account reach targets and actual progress.</p></div>${S.adminQuery?`<span class="studio-count">${S.adminAccounts.length} matches</span>`:''}</header><div class="studio-reach-grid">${S.adminAccounts.length?S.adminAccounts.map(p=>{const target=Number(p.target_accounts)||0,reached=Number(p.reached_accounts)||0,progress=target?Math.min(100,Math.round(100*reached/target)):0;return `<form class="reach-admin-account studio-reach-card" data-form="reach-admin-save"><input type="hidden" name="account" value="${a(p.id)}"><div class="studio-account-title"><span class="studio-account-avatar">${h((p.display_name||p.username||'?').slice(0,1).toUpperCase())}</span><div><strong>${h(p.display_name||p.username)}</strong><small>@${h(p.username)} · ${p.is_private?'Private':'Public'}</small></div><span class="studio-status ${target>0?'active':''}">${target&&reached>=target?'Complete':target>0?'Active':'Organic'}</span></div><div class="studio-reach-numbers"><div><span>Extra reach target</span><strong>${new Intl.NumberFormat().format(target)}</strong></div><div><span>Extra accounts reached</span><strong>${new Intl.NumberFormat().format(reached)}</strong></div></div><div class="reach-progress"><span>Campaign progress</span><strong>${progress}%</strong></div><div class="reach-meter"><span style="width:${progress}%"></span></div><div class="reach-admin-controls"><label>Set extra reach target<input type="number" name="target" value="${target}" min="0" max="${p.is_private?0:1000000}" step="1" required></label><button class="primary-btn" type="submit">Save target</button></div><small class="studio-hint">${p.is_private?'Private accounts cannot receive additional public distribution.':'Set zero to disable extra reach. Organic reach stays unchanged.'}</small></form>`}).join(''):studioEmpty(S.adminQuery?'No matching accounts':'Search to get started',S.adminQuery?'Try a different username, name or user ID.':'Enter a username or account ID to manage reach for that account.','search')}</div></section>`;}
+function studioShell(){const items=studioItems(),tab=items.find(x=>x[0]===S.dashboardTab)||items[0];return `<section class="studio-shell" role="dialog" aria-modal="true" aria-labelledby="studio-title" data-studio-tab="${a(tab[0])}"><aside class="studio-sidebar"><div class="studio-brand"><span class="studio-logo">v.</span><div><strong>Vibra Studio</strong><small>ADMIN WORKSPACE</small></div></div><div class="studio-nav-label">WORKSPACE</div><nav class="studio-nav" aria-label="Studio navigation">${items.map(([key,label,ic,desc])=>`<button type="button" class="studio-nav-item ${tab[0]===key?'selected':''}" data-action="mod-tab" data-tab="${key}" ${tab[0]===key?'aria-current="page"':''}>${I(ic,20)}<span>${label}</span>${tab[0]===key?'<i></i>':''}</button>`).join('')}</nav><div class="studio-sidebar-bottom"><div class="studio-user"><span class="studio-account-avatar">${h((S.me?.username||'V').slice(0,1).toUpperCase())}</span><div><strong>@${h(S.me?.username||'member')}</strong><small>${S.staffOwner?'Owner':'Employee'}</small></div></div><button type="button" class="studio-return" data-action="close-modal">${I('arrow-left',19)} Back to Vibra</button></div></aside><div class="studio-main"><header class="studio-topbar"><div class="studio-breadcrumb"><span>Studio</span>${I('chevron-right',16)}<strong>${h(tab[1])}</strong></div><div class="studio-top-actions"><span class="studio-role">${I('shield-check',16)} ${S.staffOwner?'Owner':'Employee'}</span><button type="button" class="studio-icon-button" data-action="studio-refresh" aria-label="Refresh this section" title="Refresh this section">${I('refresh-cw',19)}</button><button type="button" class="studio-icon-button studio-close" data-action="close-modal" aria-label="Exit Studio" title="Exit Studio">${I('x',22)}</button></div></header><main class="studio-content"><div class="studio-page-head"><div><p class="studio-kicker">VIBRA MANAGEMENT</p><h1 id="studio-title" tabindex="-1">${h(tab[1])}</h1><p>${h(tab[3])}</p></div><span class="studio-private-badge">${I('lock',15)} Staff only</span></div>${S.dashboardLoading?`<div class="studio-loading"><div class="spinner"></div><p>Loading ${h(tab[1].toLowerCase())}…</p></div>`:S.dashboardError?`<div class="studio-empty"><h3>Unable to load this section</h3><p>${h(S.dashboardError)}</p><button class="primary-btn" data-action="studio-refresh">Try again</button></div>`:tab[0]==='reach'?reachDashboard():`${studioMetrics()}<div class="studio-tab-content studio-tab-${a(tab[0])}">${dashboardContents()}</div>`}</main></div></section>`;}
 function caseCard(c){return `<article class="mod-card"><div class="mod-card-head"><div><strong>${c.target_type==='profile'?'Account report':c.video?'Reported video':'Reported post'} · @${h(c.username)}</strong><small>${h(c.status.toUpperCase())} · ${Number(c.reports)} total · ${Number(c.reports_today)} in 24h</small></div><span class="mod-pill">${c.status==='hidden'?'Hidden for review':h(c.status)}</span></div>${c.caption?`<p>${h(c.caption)}</p>`:''}${c.media?.length?`<div class="mod-media">${c.media.map(m=>m.type==='video'?`<video class="review-video" data-private-path="${a(m.path)}" controls playsinline preload="metadata"></video>`:dataImg(m.path,'Reported image','review-image')).join('')}</div>`:''}<details><summary>Report reasons (${c.reasons?.length||0})</summary>${(c.reasons||[]).map(r=>`<p><strong>${h(r.reason)}</strong> ${h(r.details||'')} <small>${h(new Date(r.created_at).toLocaleString())}</small></p>`).join('')}</details>${['open','hidden'].includes(c.status)?`<form class="mod-form" data-form="mod-review"><input type="hidden" name="case" value="${a(c.id)}"><label>Decision<select name="decision"><option value="restore">${c.target_type==='post'?'Approve / keep public':'Dismiss report'}</option><option value="${c.target_type==='post'?'remove':'suspend'}">${c.target_type==='post'?'Reject and permanently remove':'Suspend account for 3 months'}</option></select></label><label>Reason<textarea name="reason" required minlength="3" maxlength="500" rows="2"></textarea></label><button type="submit" class="primary-btn">Confirm decision</button></form>`:`<p>Decision: ${h(c.decision_reason||'')}</p>`}</article>`;}
 function supportContent(staff){if(S.ticket){return `<button class="outline-btn" data-action="support-back" data-staff="${staff?'1':'0'}">← All tickets</button><article class="mod-card"><h3>${h(S.ticket.subject)}</h3><small>${h(S.ticket.status)} · @${h(S.ticket.username||S.me?.username||'')}</small><div class="support-messages">${S.ticketMessages.map(m=>`<div class="support-message ${m.from_staff?'staff':''}"><small>${m.from_staff?'Vibra Support':'Customer'} · ${h(new Date(m.created_at).toLocaleString())}</small><p>${h(m.body)}</p></div>`).join('')}</div>${S.ticket.status==='open'?`<form class="mod-form" data-form="support-reply"><input type="hidden" name="ticket" value="${a(S.ticket.id)}"><input type="hidden" name="staff" value="${staff?'1':'0'}"><label>Reply<textarea name="body" maxlength="2000" rows="3" required></textarea></label>${staff?'<label><input type="checkbox" name="close"> Close ticket after replying</label>':''}<button type="submit" class="primary-btn">Send reply</button></form>`:'<p>Ticket closed.</p>'}</article>`;}return `${!staff?`<form class="mod-form mod-card" data-form="support-create"><h3>Open a support ticket</h3><label>Subject<input required name="subject" maxlength="100" minlength="3"></label><label>Describe your issue<textarea required name="body" maxlength="2000" minlength="3" rows="3"></textarea></label><button type="submit" class="primary-btn">Create ticket</button></form>`:''}<div class="mod-list">${(S.tickets||[]).length?S.tickets.map(t=>`<button class="mod-ticket" data-action="support-ticket" data-id="${a(t.id)}" data-staff="${staff?'1':'0'}"><span><strong>${h(t.subject)}</strong><small>@${h(t.username||'')} · ${h(new Date(t.updated_at).toLocaleString())}</small></span><span class="mod-pill">${h(t.status)}</span></button>`).join(''):'<p class="muted">No support tickets.</p>'}</div>`;}
 function adForm(ad={}){return `<form class="mod-card mod-form" data-form="ad-save"><input type="hidden" name="id" value="${a(ad.id||'')}"><label>Title<input name="title" required maxlength="100" value="${a(ad.title||'')}"></label><label>Description<textarea name="body" maxlength="300" rows="2">${h(ad.body||'')}</textarea></label><label>Destination HTTPS URL<input type="url" name="url" required placeholder="https://example.com" value="${a(ad.url||'')}"></label><label><input type="checkbox" name="enabled" ${ad.enabled!==false?'checked':''}> Active</label><button class="primary-btn" type="submit">${ad.id?'Save changes':'Create sponsored ad'}</button></form>`;}
 function dashboardContents(){
  const t=S.dashboardTab;
- if(t==='reports'||t==='history')return `<div class="mod-summary"><strong>${S.cases.length}</strong><span>${t==='reports'?'Open review cases':'Completed reviews'}</span><button class="outline-btn" data-action="mod-tab" data-tab="${t}">Refresh</button></div><div class="mod-list">${S.cases.length?S.cases.map(caseCard).join(''):'<p class="muted">No cases to display.</p>'}</div>`;
+ if(t==='reports'||t==='history')return `<section class="studio-section"><header class="studio-section-heading"><div><h3>${t==='reports'?'Review queue':'Completed reviews'}</h3><p>${t==='reports'?'Inspect reported content and choose a moderation decision.':'Review past decisions and reasons.'}</p></div></header><div class="mod-list">${S.cases.length?S.cases.map(caseCard).join(''):studioEmpty('No cases to display','Reported content and completed reviews will appear here.','flag')}</div></section>`;
  if(t==='support')return supportContent(true);
  if(t==='team'&&S.staffOwner)return `<form class="mod-form mod-card" data-form="staff-search"><label>Find verified account<input name="query" placeholder="@username, name or ID" minlength="2" maxlength="80" required></label><button class="outline-btn" type="submit">Search</button></form>${S.adminAccounts.map(p=>`<div class="mod-ticket"><span><strong>@${h(p.username)}</strong><small>${h(p.display_name||'')} · ${h(p.id)}</small></span><button class="primary-btn" data-action="staff-set" data-id="${a(p.id)}" data-add="1">Add employee</button></div>`).join('')}<h3>Current employees</h3>${S.staffList.map(p=>`<div class="mod-ticket"><span><strong>@${h(p.username)}</strong><small>${h(p.id)}</small></span><button class="outline-btn" data-action="staff-set" data-id="${a(p.id)}" data-add="0">Remove</button></div>`).join('')||'<p class="muted">No employees added yet.</p>'}`;
  if(t==='ads'){const g=S.adminGoogle||{};return `<div class="mod-card"><h3>Google AdSense (web)</h3><p class="muted">Use your approved publisher and display ad slot. Site verification, policy compliance and consent requirements must be completed before enabling.</p><form class="mod-form" data-form="ad-google"><label>Publisher ID<input name="publisher" placeholder="ca-pub-1234567890123456" value="${a(g.publisher||'')}"></label><label>Ad slot<input name="slot" placeholder="1234567890" value="${a(g.slot||'')}"></label><label><input type="checkbox" name="enabled" ${g.enabled?'checked':''}> Enable approved ads</label><button type="submit" class="primary-btn">Save AdSense settings</button></form></div><h3>Clickable sponsored ads</h3>${adForm()}${S.adminAds.map(ad=>adForm(ad)).join('')}`;}
@@ -722,17 +741,22 @@ function dashboardContents(){
 }
 async function purgeRemovedMedia(){if(IS_NATIVE_ANDROID||!S.reachAdmin)return;const paths=await modRpc('vibra_purge_queue')||[];if(!paths.length)return;const {error}=await db.storage.from('media').remove(paths);if(!error)await modRpc('vibra_purge_done',{p_paths:paths});else console.warn('Media cleanup queued',error.message);}
 async function openDashboard(tab='reach'){
- if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Website staff access required');if(tab==='team'&&!S.staffOwner)throw Error('Owner only');
- S.dashboardTab=tab;S.ticket=null;S.ticketMessages=[];
+ if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Website staff access required');
+ if(!studioItems().some(x=>x[0]===tab))throw Error('Invalid Studio section');
  if(tab==='reach'){await openReachAdmin();return;}
- if(tab==='reports'||tab==='history'){S.cases=await modRpc('vibra_cases',{p_status:tab==='history'?'history':'active'})||[];void purgeRemovedMedia().catch(()=>{});}
- if(tab==='support')S.tickets=await modRpc('vibra_support_list',{p_staff:true})||[];
- if(tab==='team'){S.adminAccounts=[];S.staffList=await modRpc('vibra_staff_list')||[];}
- if(tab==='ads'){const data=await modRpc('vibra_ads_list',{p_staff:true});S.adminAds=data?.ads||[];S.adminGoogle=data?.google||{};}
+ const owner=uid(),request=++S.dashboardRequest;S.dashboardTab=tab;S.ticket=null;S.ticketMessages=[];S.dashboardLoading=true;S.dashboardError='';
  showModal('mod-dashboard');
+ const current=()=>uid()===owner&&S.dashboardRequest===request&&studioIsOpen()&&S.dashboardTab===tab;
+ try{
+  if(tab==='reports'||tab==='history'){const rows=await modRpc('vibra_cases',{p_status:tab==='history'?'history':'active'});if(!current())return;S.cases=rows||[];void purgeRemovedMedia().catch(()=>{});}
+  if(tab==='support'){const rows=await modRpc('vibra_support_list',{p_staff:true});if(!current())return;S.tickets=rows||[];}
+  if(tab==='team'){const rows=await modRpc('vibra_staff_list');if(!current())return;S.adminAccounts=[];S.staffList=rows||[];}
+  if(tab==='ads'){const data=await modRpc('vibra_ads_list',{p_staff:true});if(!current())return;S.adminAds=data?.ads||[];S.adminGoogle=data?.google||{};}
+ }catch(error){if(current())S.dashboardError=friendlyAuthError(error);}finally{if(current()){S.dashboardLoading=false;refreshModal();}}
 }
+
 async function openSupport(staff=false){if(staff){await openDashboard('support');return;}S.ticket=null;S.ticketMessages=[];S.tickets=await modRpc('vibra_support_list',{p_staff:false})||[];showModal('support');}
-async function openSupportTicket(id,staff){if(staff&&(IS_NATIVE_ANDROID||!S.reachAdmin))throw Error('Access denied');S.ticket=S.tickets.find(t=>t.id===id);if(!S.ticket)return;S.ticketMessages=await modRpc('vibra_support_thread',{p_ticket:id})||[];showModal(staff?'mod-dashboard':'support');}
+async function openSupportTicket(id,staff){if(staff&&(IS_NATIVE_ANDROID||!S.reachAdmin))throw Error('Access denied');const ticket=S.tickets.find(t=>t.id===id);if(!ticket)return;const token=S.dashboardRequest,owner=uid();const rows=await modRpc('vibra_support_thread',{p_ticket:id});if(uid()!==owner||staff&&(!studioIsOpen()||S.dashboardTab!=='support'||S.dashboardRequest!==token)||!staff&&S.modal?.type!=='support')return;S.ticket=ticket;S.ticketMessages=rows||[];showModal(staff?'mod-dashboard':'support');}
 async function modSubmit(kind,values){
  if(kind==='mod-report'){const r=await modRpc('vibra_report',{p_type:String(values.get('type')),p_target:String(values.get('target')),p_reason:String(values.get('reason')),p_details:String(values.get('details')||'')});closeModal();toast(r.status==='submitted'?'Report submitted':r.status==='already_reported'?'Already reported':'This content has already been reviewed or is under review');await recheckVisible();return true;}
  if(kind==='support-create'){const id=await modRpc('vibra_support_open',{p_subject:String(values.get('subject')),p_body:String(values.get('body'))});await openSupport();await openSupportTicket(id,false);return true;}
@@ -760,8 +784,7 @@ function modalMarkup() {
   if(m.type==='report')return reportMarkup(m,close);
   if(m.type==='support')return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog mod-panel support-panel"><div class="dialog-head"><h2>Customer support</h2>${close}</div>${supportContent(false)}</div></div>`;
   if(m.type==='account-status')return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog mod-panel"><div class="dialog-head"><h2>Account status</h2>${close}</div>${moderationNotice()}${(S.accountModeration?.cases||[]).map(c=>`<div class="mod-card"><strong>${c.video?'Video':'Content'} · ${h(c.status)}</strong><p>${h(c.reason||'Awaiting review')}</p></div>`).join('')}</div></div>`;
-  if(m.type==='mod-dashboard'&&!IS_NATIVE_ANDROID&&S.reachAdmin)return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog mod-panel mod-dashboard"><div class="dialog-head"><div><span class="eyebrow">${S.staffOwner?'OWNER':'EMPLOYEE'} WORKSPACE</span><h2>Vibra Studio</h2></div>${close}</div>${dashboardTabs()}${dashboardContents()}</div></div>`;
-  if(m.type==='reach-admin'&&!IS_NATIVE_ANDROID&&S.reachAdmin)return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog reach-admin-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">${S.staffOwner?'OWNER':'EMPLOYEE'} WORKSPACE</span><h2>Vibra Studio · Reach</h2></div>${close}</div>${dashboardTabs()}<div class="reach-admin-intro"><strong>Real audience distribution</strong><p>Search a specific account, then set its additional unique-account reach target. Organic ranking remains unchanged. Extra placements count only real eligible viewers; zero disables extra placement.</p><form data-form="reach-admin-search"><input name="query" value="${a(S.adminQuery)}" placeholder="Search @username or account ID" maxlength="80" aria-label="Search accounts"><button type="submit" class="outline-btn">Search</button></form></div><div class="reach-admin-list">${S.adminAccounts.length?S.adminAccounts.map(p=>`<form class="reach-admin-account" data-form="reach-admin-save"><input type="hidden" name="account" value="${a(p.id)}"><div><strong>${h(p.display_name||p.username)}</strong><small>@${h(p.username)} · ${p.is_private?'Private':'Public'}</small></div><div class="reach-progress"><span>${num(Number(p.reached_accounts)||0)} / ${num(Number(p.target_accounts)||0)} extra accounts reached</span><span>${p.target_accounts>0&&p.reached_accounts>=p.target_accounts?'Complete':p.target_accounts>0?'Active':'Organic'}</span></div><div class="reach-meter"><span style="width:${p.target_accounts?Math.min(100,Math.round(100*p.reached_accounts/p.target_accounts)):0}%"></span></div><div class="reach-admin-controls"><label>Extra reach target<input type="number" name="target" value="${Number(p.target_accounts)||0}" min="0" max="1000000" step="1" required></label><button class="primary-btn" type="submit">Save</button></div></form>`).join(''):S.adminQuery?'<p>No matching accounts.</p>':'<p>Search an account to manage its extra reach. No accounts are listed by default.</p>'}</div></div></div>`;
+  if(studioIsOpen())return studioShell();
   const installSettingsLink=IS_NATIVE_ANDROID ? '' : `<button class="settings-link" data-action="install-app">${I('download',21)} Install Vibra on phone ${I('chevron-right',17)}</button>`;
   if(m.type==='create') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog create-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">CREATE SOMETHING NEW</span><h2>Share a moment<span class="brand-dot">.</span></h2></div>${close}</div>
     <div class="create-types">${[['post','grid-3x3','Post'],['story','circle-play','Story'],['reel','clapperboard','Reel']].map(([key,ic,l])=>`<button data-action="upload-type" data-type="${key}" class="${S.uploadType===key?'selected':''}">${I(ic,18)} ${l}</button>`).join('')}</div>
@@ -820,15 +843,77 @@ function modalMarkup() {
   if(m.type==='follow-list') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>${h(m.label)}</h2>${close}</div><div class="result-list">${m.people?.length?m.people.map(p=>`<button class="result-user" data-action="profile" data-id="${p.id}">${avatar(p)}<span><strong>${h(p.username)}</strong><small>${h(name(p))}</small></span>${I('chevron-right',19)}</button>`).join(''):'<p class="muted">No accounts to show.</p>'}</div></div></div>`;
   return '';
 }
-function showModal(type, rest={}) { if(S.view==='reels')captureReelPlayback(); S.modal={type,...rest}; if(S.view==='reels')document.querySelectorAll('.reel-vid').forEach(v=>v.pause()); refreshModal(); }
-function refreshModal() {
-  if(!S.user) return;
-  const root=document.getElementById('modal-root');
-  if(root) { const old=root.querySelector('.reel-comment-sheet .detail-comments'),y=old?.scrollTop||0;const input=root.querySelector('.reel-comment-sheet input[name=body]'),draft=input?.value||'';root.innerHTML=modalMarkup();const next=root.querySelector('.reel-comment-sheet .detail-comments');if(next)next.scrollTop=y;const nextInput=root.querySelector('.reel-comment-sheet input[name=body]');if(nextInput&&draft)nextInput.value=draft;document.querySelector('.reel-scroll')?.classList.toggle('reel-sheet-open',!!root.querySelector('.reel-comment-sheet'));icons(); hydrateMedia(root); }
+
+let reelSheetObserver=null,reelSheetObserved=null,studioInert=new Map(),studioFocusReturn=null,studioBackClosing=false;
+function applyReelSheetGeometry(){
+ const sheet=document.querySelector('.reel-comment-sheet');
+ if(!sheet){reelSheetObserver?.disconnect();reelSheetObserver=null;reelSheetObserved=null;return;}
+ const id=S.modal?.postId||S.reelActiveId;
+ const cards=[...document.querySelectorAll('.reel-item')];
+ const card=cards.find(x=>x.dataset.reelId===id)||cards.find(x=>x.dataset.reelId===S.reelActiveId);
+ const container=card?.querySelector('.reel-video');
+ if(!container)return;
+ const rect=container.getBoundingClientRect(),vv=window.visualViewport,vw=window.innerWidth,vh=window.innerHeight;
+ const bounds=getReelSheetRect(rect,vw,vh,vv?vv.offsetTop+vv.height:vh,vv?.offsetTop||0);
+ if(!bounds)return;
+ sheet.style.setProperty('--vibra-reel-sheet-left',bounds.left+'px');
+ sheet.style.setProperty('--vibra-reel-sheet-width',bounds.width+'px');
+ sheet.style.setProperty('--vibra-reel-sheet-bottom',bounds.bottom+'px');
+ sheet.style.setProperty('--vibra-reel-sheet-available',bounds.available+'px');
+ if(reelSheetObserved!==container&&'ResizeObserver' in window){
+  reelSheetObserver?.disconnect();reelSheetObserved=container;reelSheetObserver=new ResizeObserver(applyReelSheetGeometry);reelSheetObserver.observe(container);
+ }
 }
-function closeModal() {
-  if(S.previewFiles.length) S.previewFiles.forEach(x=>URL.revokeObjectURL(x.url));
-  S.previewFiles=[]; S.busy=false; S.modal=null; refreshModal();if(S.view==='reels'){const active=[...document.querySelectorAll('.reel-item')].find(x=>x.dataset.reelId===S.reelActiveId);const v=active?.querySelector('video.reel-vid');if(v)void tryPlayReel(v);}
+function syncOverlayLayout(){
+ const root=document.getElementById('modal-root'),studio=root?.querySelector('.studio-shell'),sheet=root?.querySelector('.reel-comment-sheet');
+ const wasStudio=document.body.classList.contains('vibra-studio-active');
+ document.body.classList.toggle('vibra-studio-active',!!studio);
+ document.querySelector('.reel-scroll')?.classList.toggle('reel-sheet-open',!!sheet);
+ if(studio&&root){
+  if(!wasStudio)studioFocusReturn=document.activeElement;
+  for(const el of root.parentElement.children)if(el!==root){if(!studioInert.has(el))studioInert.set(el,el.inert);el.inert=true;}
+  if(!wasStudio||!studio.contains(document.activeElement))studio.querySelector('#studio-title')?.focus({preventScroll:true});
+ }else{
+  for(const [el,prior] of studioInert)el.inert=prior;studioInert.clear();
+  if(wasStudio&&studioFocusReturn?.isConnected)studioFocusReturn.focus({preventScroll:true});
+  studioFocusReturn=null;
+ }
+ applyReelSheetGeometry();
+}
+window.addEventListener('resize',applyReelSheetGeometry,{passive:true});
+window.visualViewport?.addEventListener('resize',applyReelSheetGeometry,{passive:true});
+window.visualViewport?.addEventListener('scroll',applyReelSheetGeometry,{passive:true});
+function studioKeyboard(e){
+ if(!studioIsOpen())return false;
+ if(e.key==='Tab'){
+  const shell=document.querySelector('.studio-shell'),nodes=[...(shell?.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],summary,[tabindex="0"]')||[])].filter(el=>el.getClientRects().length);
+  const first=nodes[0],last=nodes.at(-1);if(first&&last&&(e.shiftKey&&document.activeElement===first||!e.shiftKey&&document.activeElement===last)){e.preventDefault();(e.shiftKey?last:first).focus();}
+  return true;
+ }
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();document.querySelector('.studio-search-form input')?.focus();return true;}
+ return false;
+}
+
+function showModal(type,rest={}){
+ const enteringStudio=['reach-admin','mod-dashboard'].includes(type)&&!studioIsOpen()&&!IS_NATIVE_ANDROID&&S.reachAdmin;
+ if(enteringStudio&& !history.state?.vibraStudio){try{history.pushState({...history.state,vibraStudio:true},'',location.href);}catch{}}
+ if(S.view==='reels')captureReelPlayback();S.modal={type,...rest};if(S.view==='reels')document.querySelectorAll('.reel-vid').forEach(v=>v.pause());refreshModal();
+}
+function refreshModal(){
+ if(!S.user)return;
+ const root=document.getElementById('modal-root');if(!root)return;
+ const old=root.querySelector('.reel-comment-sheet .detail-comments'),y=old?.scrollTop||0,input=root.querySelector('.reel-comment-sheet input[name=body]'),draft=input?.value||'';
+ const oldStudio=root.querySelector('.studio-shell'),oldTab=oldStudio?.dataset.studioTab,scrollTop=oldStudio?.querySelector('.studio-content')?.scrollTop||0;
+ root.innerHTML=modalMarkup();
+ const next=root.querySelector('.reel-comment-sheet .detail-comments');if(next)next.scrollTop=y;const newInput=root.querySelector('.reel-comment-sheet input[name=body]');if(newInput&&draft)newInput.value=draft;
+ const nextStudio=root.querySelector('.studio-shell');if(nextStudio&&nextStudio.dataset.studioTab===oldTab&&!S.dashboardLoading){const content=nextStudio.querySelector('.studio-content');if(content)content.scrollTop=scrollTop;}
+ syncOverlayLayout();icons();void hydrateMedia(root);
+}
+function closeModal({fromHistory=false}={}){
+ const wasStudio=studioIsOpen();if(wasStudio){S.dashboardRequest++;S.dashboardLoading=false;S.dashboardError='';}
+ if(S.previewFiles.length)S.previewFiles.forEach(x=>URL.revokeObjectURL(x.url));S.previewFiles=[];S.busy=false;S.modal=null;refreshModal();
+ if(wasStudio&&!fromHistory&&history.state?.vibraStudio){try{studioBackClosing=true;history.back();}catch{studioBackClosing=false;}}
+ if(S.view==='reels'){const active=[...document.querySelectorAll('.reel-item')].find(x=>x.dataset.reelId===S.reelActiveId);const v=active?.querySelector('video.reel-vid');if(v)void tryPlayReel(v);}
 }
 
 // ────────── Supabase queries ──────────
@@ -926,10 +1011,15 @@ async function checkReachAdmin(){
 }
 async function openReachAdmin(query=''){
  if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Admin access is available on the website only');
- S.dashboardTab='reach';const term=String(query).trim().slice(0,80);S.adminQuery=term;S.adminAccounts=[];
- if(term.length>=2){const {data,error}=await db.rpc('vibra_admin_accounts',{p_query:term});if(error)throw error;S.adminAccounts=data||[];}
- showModal('reach-admin');
+ const term=String(query).trim().slice(0,80),owner=uid(),request=++S.dashboardRequest;
+ S.dashboardTab='reach';S.adminQuery=term;S.adminAccounts=[];S.dashboardError='';S.dashboardLoading=term.length>=2;showModal('reach-admin');
+ if(term.length<2){if(term)toast('Enter at least two characters to search');return;}
+ const current=()=>uid()===owner&&studioIsOpen()&&S.dashboardRequest===request&&S.dashboardTab==='reach';
+ try{const data=await modRpc('vibra_admin_accounts',{p_query:term});if(current())S.adminAccounts=data||[];}
+ catch(error){if(current())S.dashboardError=friendlyAuthError(error);}
+ finally{if(current()){S.dashboardLoading=false;refreshModal();}}
 }
+
 async function setAdminReach(account,target){
  if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Admin access is available on the website only');
  if(!Number.isInteger(target)||target<0||target>1000000)throw Error('Enter a reach target between 0 and 1,000,000');
@@ -1870,6 +1960,8 @@ document.addEventListener('click', async e=>{
       case 'open-settings':showModal('settings');break;
       case 'open-reach-admin':await openDashboard();break;
       case 'mod-tab':await openDashboard(btn.dataset.tab);break;
+      case 'studio-refresh':if(S.dashboardTab==='reach')await openReachAdmin(S.adminQuery);else await openDashboard(S.dashboardTab);break;
+      case 'studio-clear-reach':await openReachAdmin('');break;
       case 'mod-report-post':showModal('report',{targetType:'post',targetId:id});break;
       case 'mod-report-profile':showModal('report',{targetType:'profile',targetId:id});break;
       case 'support-open':await openSupport();break;
@@ -2060,7 +2152,8 @@ document.addEventListener('change', async e=>{
 });
 
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'&&S.modal)closeModal();
+  if(e.key==='Escape'&&S.modal){e.preventDefault();closeModal();return;}
+  if(studioKeyboard(e))return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'&&S.user){e.preventDefault();navigate('search').then(()=>document.getElementById('searchbox')?.focus());}
   if(e.key==='ArrowRight'&&S.modal?.type==='story')storyMove(1);
   if(e.key==='ArrowLeft'&&S.modal?.type==='story')storyMove(-1);
@@ -2082,7 +2175,10 @@ window.addEventListener('scroll',updateHomeScrollHistory,{passive:true});
 // Each browser Back consumes just one entry. On scrolled Home, it scrolls to the
 // top; on secondary pages it opens Home. On Home at top the OS owns the next Back.
 window.addEventListener('popstate',()=>{
+  if(studioBackClosing){studioBackClosing=false;return;}
   if(!S.user)return;
+  if(studioIsOpen()&&!history.state?.vibraStudio){closeModal({fromHistory:true});return;}
+  if(history.state?.vibraStudio&&!studioIsOpen()&&!IS_NATIVE_ANDROID&&S.reachAdmin){void openDashboard('reach').catch(onError);return;}
   homeScrollHistorySettling=true;
   if(S.view==='home'){
     scrollHomeToTop();
