@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './styles.css';
 import './react.css';
 import App from './App.jsx';
+import './native/androidBridge.js';
 
 // The old working config.js is still supported; .env also works at build time.
 const current=window.VIBRA_CONFIG||{};
