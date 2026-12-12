@@ -73,8 +73,15 @@ Deno.serve(async (request:Request)=>{
     try { serviceKey=JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}").default||""; }
     catch { serviceKey=""; }
   }
-  if(!firebaseSecret||!supabaseUrl||!serviceKey)
+  if(!firebaseSecret||!supabaseUrl||!serviceKey) {
+    // Booleans only; never log the Firebase service account or Supabase keys.
+    console.error("VIBRA_FCM_CONFIGURATION_CHECK",JSON.stringify({
+      firebaseServiceAccountConfigured:Boolean(firebaseSecret),
+      supabaseUrlConfigured:Boolean(supabaseUrl),
+      supabaseServiceKeyConfigured:Boolean(serviceKey)
+    }));
     return json(503,{error:"FCM not configured; no notifications dispatched"});
+  }
   const supabase=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
   if(!secret){
     const {data,error}=await supabase.rpc("vibra_push_read_dispatch_secret");
