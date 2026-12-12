@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Post-process the generated Capacitor Android project for Vibra."""
+from pathlib import Path
+from shutil import copy2
+
+root = Path(__file__).resolve().parent.parent
+android = root / 'android' / 'app' / 'src' / 'main'
+manifest = android / 'AndroidManifest.xml'
+if not manifest.exists():
+    raise SystemExit('Run npx cap add android first')
+
+xml = manifest.read_text(encoding='utf-8')
+if 'android:scheme="vibra"' not in xml:
+    intent = '''
+            <!-- PKCE OAuth callback. Add vibra://auth to Supabase Redirect URLs. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="vibra" android:host="auth" />
+            </intent-filter>
+'''
+    if '</activity>' not in xml:
+        raise SystemExit('No MainActivity found')
+    xml = xml.replace('</activity>', intent + '        </activity>', 1)
+    manifest.write_text(xml, encoding='utf-8')
+
+res=android / 'res'
+icon = root / 'public' / 'icon-192.png'
+maskable = root / 'public' / 'icon-maskable-512.png'
+if not icon.exists() or not maskable.exists():
+    raise SystemExit('Missing Vibra brand icons')
+for folder in sorted(res.glob('mipmap-*')):
+    if not folder.is_dir() or folder.name.endswith('v26'):
+        continue
+    copy2(icon, folder / 'ic_launcher.png')
+    copy2(icon, folder / 'ic_launcher_round.png')
+
+drawable = res / 'drawable-nodpi'
+drawable.mkdir(parents=True,exist_ok=True)
+copy2(maskable,drawable / 'vibra_launcher_foreground.png')
+adaptive = res / 'mipmap-anydpi-v26'
+adaptive.mkdir(parents=True,exist_ok=True)
+xml = '''<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@android:color/black"/>
+    <foreground android:drawable="@drawable/vibra_launcher_foreground"/>
+</adaptive-icon>
+'''
+for name in ['ic_launcher.xml','ic_launcher_round.xml']:
+    (adaptive/name).write_text(xml,encoding='utf-8')
+print('Vibra native manifest and app icons prepared.')
