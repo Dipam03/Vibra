@@ -1,4 +1,4 @@
-/* Vibra Install v4.0 – runs before Supabase authentication and captures browser prompts. */
+/* Vibra Install v4.5 – runs before Supabase authentication and captures browser prompts. */
 (() => {
   'use strict';
   const SCRIPT = document.currentScript?.src || new URL('pwa.js', location.href).href;

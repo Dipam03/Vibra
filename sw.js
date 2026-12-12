@@ -1,5 +1,5 @@
-/* Vibra service worker 4.2.1 — repo scope /Vibra/; stale installs are replaced. */
-const CACHE='vibra-shell-react-4-2-1-apk';
+/* Vibra service worker 4.5.0 — repo scope /Vibra/; stale installs are replaced. */
+const CACHE='vibra-shell-react-4-5-0';
 const PREFIX='vibra-shell-';
 const ROOT=new URL('./',self.location.href);
 const CORE=['./','./index.html','./manifest.json','./pwa.js','./icon-192.png','./icon-512.png'];
@@ -22,7 +22,7 @@ self.addEventListener('fetch',event=>{
   if(req.method!=='GET')return;
   const url=new URL(req.url);
   if(url.origin!==location.origin||!url.pathname.startsWith(ROOT.pathname))return;
-  if(url.pathname.endsWith('/config.js') || url.pathname.includes('/auth/') || url.pathname.includes('/api/'))return;
+  if(url.pathname.endsWith('/config.js') || url.pathname.includes('/auth/') || url.pathname.includes('/api/') || ['code','token','token_hash','access_token','error'].some(key=>url.searchParams.has(key)))return;
   if(req.mode==='navigate'){
     event.respondWith(fetch(req).then(res=>{
       if(res.ok && url.pathname===ROOT.pathname){const copy=res.clone();event.waitUntil(caches.open(CACHE).then(cache=>cache.put(new URL('./index.html',ROOT),copy)));}
