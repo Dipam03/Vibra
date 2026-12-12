@@ -1,5 +1,9 @@
 import React from 'react';
 import { Icon } from './Icons.jsx';
+import { Capacitor } from '@capacitor/core';
+
+// Android app is an installed native container. Never offer the website install flow.
+const nativeAndroidApp = Capacitor.isNativePlatform() || __VIBRA_ANDROID_BUILD__ === true;
 
 // These controls are true React components. data-action keeps compatibility with
 // Vibra's existing, battle-tested social action dispatcher during migration.
@@ -13,7 +17,7 @@ export function TopHeader({view,unread}) {
       <span className="brand-emblem">v.</span>vibra<span className="brand-dot">.</span>
     </button>
     {view==='home' && <div className="mobile-head-actions">
-      <button type="button" className="icon-btn mobile-install-btn" data-action="install-app" title="Install Vibra" aria-label="Install Vibra"><Icon name="download" size={17}/><span>Install</span></button>
+      {!nativeAndroidApp && <button type="button" className="icon-btn mobile-install-btn" data-action="install-app" title="Download Vibra Android" aria-label="Download Vibra Android"><Icon name="download" size={17}/><span>Install</span></button>}
       <button type="button" className="icon-btn" data-action="nav" data-view="notifications" aria-label="Activity"><Icon name="heart"/>{unread>0 && <span className="mini-dot"/>}</button>
       <button type="button" className="icon-btn" data-action="nav" data-view="messages" aria-label="Messages"><Icon name="send" size={22}/></button>
     </div>}
