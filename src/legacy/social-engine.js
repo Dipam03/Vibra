@@ -536,9 +536,9 @@ function notificationsMarkup() {
   const activity=S.notifications.filter(n=>n.kind!=='message');
   return `<div class="content-page notifications-page"><div class="section-heading"><div><p class="eyebrow">THE LITTLE THINGS</p><h1>Activity<span class="brand-dot">.</span></h1><p>All the love, all in one place.</p></div><button class="outline-btn" data-action="read-all">${I('check-check',17)} Mark read</button></div>
     <div class="activity-list">${activity.length?activity.map(n=>{
-      const p=getProfile(n.actor_id)||{}; const system={moderation_hidden:'Your content is temporarily hidden for review.',moderation_removed:'Your content has been permanently removed following review.',moderation_restored:'Your content has been approved and restored.',account_suspended:'Your account has been suspended for three months.',support_reply:'Vibra Support has updated your ticket.'};if(system[n.kind])return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${n.kind==='support_reply'?'support-open':'account-status'}" data-notification="${n.id}"><span class="mod-system-icon">${I('shield-check',24)}</span><span><strong>Vibra</strong> ${h(system[n.kind])}<small>${niceTime(n.created_at)} ago</small></span></button></div>`; const messages={like:'liked your post',comment:'commented on your post',follow:'started following you',follow_request:'requested to follow you',follow_accept:'accepted your follow request',message:'sent you a message',mention:'mentioned you',story_mention:'mentioned you in a story',story_like:'liked your story',friend_joined:'is new to Vibra and connected to someone you follow'};
+      const p=getProfile(n.actor_id)||{}; const system={moderation_hidden:'Your content is temporarily hidden for review.',moderation_removed:'Your content has been permanently removed following review.',moderation_restored:'Your content has been approved and restored.',account_suspended:'Your account has been suspended for three months.',support_reply:'Vibra Support has updated your ticket.'};if(system[n.kind])return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${n.kind==='support_reply'?'support-open':'account-status'}" data-notification="${n.id}"><span class="mod-system-icon">${I('shield-check',24)}</span><span><strong>Vibra</strong> ${h(system[n.kind])}<small>${niceTime(n.created_at)} ago</small></span></button></div>`; const messages={like:'liked your post',comment:'commented on your post',follow:'followed you',follow_request:'requested to follow you',follow_accept:'accepted your follow request',message:'sent you a message',mention:'mentioned you',story_mention:'mentioned you in a story',story_like:'liked your story',friend_joined:'is new to Vibra and connected to someone you follow'};
       const go=['like','comment','mention'].includes(n.kind)?'notification-post':['story_like','story_mention'].includes(n.kind)?'notification-story':'profile';
-      return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${go}" data-id="${n.target_id||n.actor_id}" data-actor="${n.actor_id}" data-notification="${n.id}" data-kind="${n.kind}">${avatar(p,'md')}<span><strong>${h(p.username||'someone')} ${badge(p)}</strong> ${h(messages[n.kind]||'interacted with you')}<small>${niceTime(n.created_at)} ago</small></span></button>${n.kind==='follow_request'?`<button class="primary-btn btn-small" data-action="accept-follow" data-id="${n.actor_id}">Confirm</button>`:I('chevron-right',18,'activity-arrow')}</div>`;
+      return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${go}" data-id="${n.target_id||n.actor_id}" data-actor="${n.actor_id}" data-notification="${n.id}" data-kind="${n.kind}">${avatar(p,'md')}<span><strong>${h(p.username||'someone')} ${badge(p)}</strong> ${h(messages[n.kind]||'interacted with you')}<small>${niceTime(n.created_at)} ago</small></span></button>${n.kind==='follow_request'?`<button class="primary-btn btn-small" data-action="accept-follow" data-id="${n.actor_id}">Confirm</button>`:n.kind==='follow'&&S.relationsLoaded&&!S.following.has(n.actor_id)&&!S.blocked.has(n.actor_id)&&!suspended()?`<button class="followback-btn" data-action="follow-back" data-id="${a(n.actor_id)}" ${S.followBackBusy?.has(n.actor_id)?'disabled':''}>Follow back</button>`:I('chevron-right',18,'activity-arrow')}</div>`;
     }).join(''):emptyState('heart','All quiet for now','When people interact with you, you’ll see it here.','','')}</div></div>`;
 }
 function sharedMessage(postId){
@@ -673,7 +673,7 @@ function installReelObserver() {
 function peopleInsightMarkup(people, fallback) {
   return `<div class="insights-people">${people.length?people.map(p=>`<button type="button" class="insight-person" data-action="profile" data-id="${a(p.id)}">${avatar(p,'sm')}<span><strong>@${h(p.username)}</strong><small>${h(name(p))}</small></span>${I('chevron-right',16)}</button>`).join(''):`<p class="muted small">${h(fallback)}</p>`}</div>`;
 }
-function resetModerationState(){S.staffOwner=false;S.dashboardTab='reach';S.cases=[];S.staffList=[];S.tickets=[];S.ticket=null;S.ticketMessages=[];S.ads=[];S.googleAds=null;S.adminAds=[];S.accountModeration={strikes:0,cases:[]};S.adminHistory=false;S.googleAdNode=null;S.moderationCheckedAt=0;}
+function resetModerationState(){S.staffOwner=false;S.relationsLoaded=false;S.followBackBusy=new Set();S.dashboardTab='reach';S.cases=[];S.staffList=[];S.tickets=[];S.ticket=null;S.ticketMessages=[];S.ads=[];S.googleAds=null;S.adminAds=[];S.accountModeration={strikes:0,cases:[]};S.adminHistory=false;S.googleAdNode=null;S.moderationCheckedAt=0;}
 function suspended(){return Date.parse(S.accountModeration?.suspended_until||'')>Date.now();}
 function pendingPost(id){return S.accountModeration?.cases?.some(c=>c.id===id&&c.status==='hidden');}
 async function modRpc(name,args={}){const owner=uid();const r=await db.rpc(name,args);if(owner!==uid())throw Error('Account changed');if(r.error)throw r.error;return r.data;}
@@ -889,7 +889,7 @@ async function fetchRelations() {
   ]);
   if(uid()!==owner)return;
   S.following=new Map(check(f).map(x=>[x.following_id,x.status]));
-  S.blocked=new Set(check(b).map(x=>x.blocked_id));
+  S.blocked=new Set(check(b).map(x=>x.blocked_id));S.relationsLoaded=true;
 }
 async function hydratePosts(rows){
  const owner=uid();if(!owner||!rows.length)return [];
@@ -1267,7 +1267,7 @@ async function loadScreen(view,{fromHistory=false}={}) {
     if(view==='reels') await fetchReels();
     if(view==='profile') { await loadProfileView(S.viewUser||uid()); if(!S.viewUser && S.profileTab==='saved') await fetchSavedPosts(); }
     if(view==='messages') await fetchConversations();
-    if(view==='notifications') await fetchNotifications();
+    if(view==='notifications') await Promise.all([fetchNotifications(),fetchRelations()]);
     if(view==='search') await doSearch(S.searchText);
   } catch(e) {onError(e);}
   if(token===S.screenToken){
@@ -1444,6 +1444,18 @@ async function viewFollowList(id,type) {
   const rows=check(await db.from('follows').select('follower_id,following_id').eq(col,id).eq('status','accepted').limit(100));
   const ids=rows.map(x=>type==='followers'?x.follower_id:x.following_id);
   await ensureProfiles(ids);showModal('follow-list',{label:type==='followers'?'Followers':'Following',people:ids.map(getProfile).filter(Boolean)});
+}
+async function followBack(id){
+ const owner=uid();if(!owner||owner===id||S.followBackBusy.has(id)||S.following.has(id))return;
+ S.followBackBusy.add(id);render();
+ try {
+  const current=await db.from('follows').select('status').eq('follower_id',owner).eq('following_id',id).maybeSingle();if(current.error)throw current.error;if(uid()!==owner)return;
+  if(current.data){S.following.set(id,current.data.status);return;}
+  const result=await db.from('follows').insert({follower_id:owner,following_id:id}).select('status').single();
+  if(uid()!==owner)return;
+  if(result.error){if(result.error.code==='23505'){await fetchRelations();return;}throw result.error;}
+  S.following.set(id,result.data.status);S.suggestions=S.suggestions.filter(p=>p.id!==id);toast(result.data.status==='pending'?'Follow request sent':'Following!');
+ }finally{if(uid()===owner){S.followBackBusy.delete(id);render();}}
 }
 async function followUser(id) {
   if(!id||id===uid())return;
@@ -1734,6 +1746,7 @@ function subscribeGlobal() {
     .on('postgres_changes',{event:'*',schema:'public',table:'notifications',filter:`user_id=eq.${uid()}`},async()=>{
       try{await fetchNotifications();await refreshModeration().catch(()=>{});if(S.user)render();}catch(e){console.warn(e);}
     })
+    .on('postgres_changes',{event:'*',schema:'public',table:'follows',filter:`follower_id=eq.${uid()}`},async()=>{try{await fetchRelations();if(S.user)render();}catch(e){console.warn(e);}})
     .on('postgres_changes',{event:'*',schema:'public',table:'follows',filter:`following_id=eq.${uid()}`},async()=>{
       await fetchMe().catch(()=>{});
       if(S.view==='profile')await loadProfileView(S.viewUser||uid()).catch(()=>{});
@@ -1888,6 +1901,7 @@ document.addEventListener('click', async e=>{
       case 'block':await blockUser(id);break;
       case 'unblock':await unblockUser(id);break;
       case 'follow':await followUser(id);break;
+      case 'follow-back':await followBack(id);break;
       case 'accept-follow':await acceptFollow(id);break;
       case 'follow-list':await viewFollowList(id,btn.dataset.type);break;
       case 'feed-filter':S.feedMode=btn.dataset.filter;render();break;
