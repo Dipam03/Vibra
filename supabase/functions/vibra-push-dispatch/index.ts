@@ -51,6 +51,10 @@ async function firebaseAccessToken(service: Record<string,string>) {
 function notificationText(kind:string) {
   switch(kind) {
     case "message":return ["New message","Someone sent you a message on Vibra."];
+    case "mention":return ["You were mentioned","Someone mentioned you in a Vibra post or comment."];
+    case "story_mention":return ["Story mention","Someone mentioned you in a Vibra story."];
+    case "story_like":return ["Story like","Someone liked your Vibra story."];
+    case "friend_joined":return ["Someone you may know","A new account is connected to someone you follow."];
     case "like":return ["New like","Someone liked your post on Vibra."];
     case "comment":return ["New comment","Someone commented on your post."];
     case "follow":return ["New follower","Someone started following you."];
@@ -117,12 +121,12 @@ Deno.serve(async (request:Request)=>{
     try {
       const [{data:n,error:nError},{data:p},{data:devices,error:devError}]=await Promise.all([
         supabase.from("notifications").select("id,user_id,actor_id,target_id,kind").eq("id",row.notification_id).eq("user_id",row.user_id).maybeSingle(),
-        supabase.from("push_preferences").select("enabled,messages,likes,comments,follows").eq("user_id",row.user_id).maybeSingle(),
+        supabase.from("push_preferences").select("enabled,messages,likes,comments,follows,mentions,stories,suggestions").eq("user_id",row.user_id).maybeSingle(),
         supabase.from("push_devices").select("token").eq("user_id",row.user_id).eq("platform","android").limit(15)
       ]);
       if(nError||devError)throw Error("Notification lookup failed");
       const prefKind=(["follow","follow_request","follow_accept"].includes(row.kind))?"follows":
-        row.kind==="message"?"messages":row.kind==="like"?"likes":"comments";
+        row.kind==="message"?"messages":row.kind==="like"?"likes":row.kind==="mention"||row.kind==="story_mention"?"mentions":row.kind==="story_like"?"stories":row.kind==="friend_joined"?"suggestions":"comments";
       if(!n||p&&(p.enabled===false||p[prefKind]===false)||!devices?.length) {
         await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null})
           .eq("notification_id",row.notification_id);
@@ -143,7 +147,7 @@ Deno.serve(async (request:Request)=>{
               target_id:String(n.target_id||""),
               actor_id:String(n.actor_id||"")
             },
-            android:{priority:"high",notification:{channel_id:"vibra_activity"}}
+            android:{priority:"high",notification:{channel_id:row.kind==="message"?"vibra_messages":"vibra_activity"}}
           }})
         });
         if(res.ok){sent++;continue;}

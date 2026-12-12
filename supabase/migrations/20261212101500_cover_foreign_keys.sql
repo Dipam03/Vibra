@@ -1,0 +1,14 @@
+CREATE INDEX IF NOT EXISTS vibra_blocks_blocked_id_idx ON public.blocks (blocked_id);
+CREATE INDEX IF NOT EXISTS vibra_comments_parent_id_idx ON public.comments (parent_id);
+CREATE INDEX IF NOT EXISTS vibra_comments_user_id_idx ON public.comments (user_id);
+CREATE INDEX IF NOT EXISTS vibra_conversations_created_by_idx ON public.conversations (created_by);
+CREATE INDEX IF NOT EXISTS vibra_likes_user_id_idx ON public.likes (user_id);
+CREATE INDEX IF NOT EXISTS vibra_messages_sender_id_idx ON public.messages (sender_id);
+CREATE INDEX IF NOT EXISTS vibra_notifications_actor_id_idx ON public.notifications (actor_id);
+CREATE INDEX IF NOT EXISTS vibra_post_views_user_id_idx ON public.post_views (user_id);
+CREATE INDEX IF NOT EXISTS vibra_push_dispatch_queue_user_id_idx ON public.push_dispatch_queue (user_id);
+CREATE INDEX IF NOT EXISTS vibra_reel_watch_state_reel_id_idx ON public.reel_watch_state (reel_id);
+CREATE INDEX IF NOT EXISTS vibra_saved_posts_user_id_idx ON public.saved_posts (user_id);
+CREATE INDEX IF NOT EXISTS vibra_stories_user_id_idx ON public.stories (user_id);
+CREATE INDEX IF NOT EXISTS vibra_story_likes_user_id_idx ON public.story_likes (user_id);
+CREATE INDEX IF NOT EXISTS vibra_story_views_user_id_idx ON public.story_views (user_id);

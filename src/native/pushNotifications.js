@@ -43,6 +43,7 @@ export async function initNativePush(){
         window.dispatchEvent(new CustomEvent('vibra:push-received',{detail:notification.data}));
     });
     await PushNotifications.addListener('pushNotificationActionPerformed',action=>dispatchTap(action?.notification?.data));
+    await PushNotifications.createChannel({id:'vibra_messages',name:'Vibra messages',description:'Direct messages and chat requests',importance:4,visibility:0,vibration:true,sound:'default'});
     await PushNotifications.createChannel({
       id:'vibra_activity',
       name:'Vibra Activity',

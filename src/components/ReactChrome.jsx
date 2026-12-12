@@ -11,15 +11,15 @@ const tabs=[
   ['home','home','Home'],['explore','explore','Explore'],['create','create','Create'],
   ['reels','reels','Reels'],['profile','user','Profile']
 ];
-export function TopHeader({view,unread}) {
+export function TopHeader({view,unread,chatUnread=0}) {
   return <header className="mobile-header" aria-label="Vibra navigation">
     <button type="button" className="brand" data-action="nav" data-view="home" aria-label="Vibra Home">
       <span className="brand-emblem">v.</span>vibra<span className="brand-dot">.</span>
     </button>
     {view==='home' && <div className="mobile-head-actions">
       {!nativeAndroidApp && <button type="button" className="icon-btn mobile-install-btn" data-action="install-app" title="Download Vibra Android" aria-label="Download Vibra Android"><Icon name="download" size={17}/><span>Install</span></button>}
-      <button type="button" className="icon-btn" data-action="nav" data-view="notifications" aria-label="Activity"><Icon name="heart"/>{unread>0 && <span className="mini-dot"/>}</button>
-      <button type="button" className="icon-btn" data-action="nav" data-view="messages" aria-label="Messages"><Icon name="send" size={22}/></button>
+      <button type="button" className="icon-btn" data-action="nav" data-view="notifications" aria-label={`Activity${unread?` (${unread} unread)`: ""}`}><Icon name="heart"/>{unread>0 && <span className="vibra-unread-badge">{unread>99?"99+":unread}</span>}</button>
+      <button type="button" className="icon-btn" data-action="nav" data-view="messages" aria-label={`Messages${chatUnread?` (${chatUnread} unread)`: ""}`}><Icon name="send" size={22}/>{chatUnread>0 && <span className="vibra-unread-badge">{chatUnread>99?"99+":chatUnread}</span>}</button>
     </div>}
   </header>;
 }

@@ -31,3 +31,10 @@ assert.match(js,/const IS_NATIVE_ANDROID=Capacitor\.isNativePlatform\(\)\s*\|\|\
 assert.match(nativeStyles,/html\.vibra-native-app\s+\[data-action="install-app"\]/,'Native install-button CSS fall-back missing');
 assert.match(main,/document\.documentElement\.classList\.add\('vibra-native-app'\)/,'Native document marker missing');
 console.log('Vibra source and native Android install UI regression checks passed.');
+
+const authUtil=readFileSync('src/lib/auth-utils.js','utf8');
+assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/);
+assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
+assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
+assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.4-debug.apk'),'Website install should download actual APK');

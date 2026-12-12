@@ -1,4 +1,5 @@
 // Browser-safe helpers. Never accept a service-role or secret key on the client.
+export const CANONICAL_WEB_URL='https://vibra-tawny.vercel.app/';
 export const APP_BASE=import.meta.env?.BASE_URL || '/Vibra/';
 export function authRedirectUrl(origin,base=APP_BASE){
   return new URL(base,origin).href;
@@ -9,7 +10,14 @@ export function normalizePublicConfig(value){
   const supabasePublishableKey=String(value.supabasePublishableKey||'').trim();
   if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(supabaseUrl))return null;
   if(!supabasePublishableKey||/YOUR-|REPLACE|service_role|sb_secret_/i.test(supabasePublishableKey))return null;
-  if(!(supabasePublishableKey.startsWith('sb_publishable_')||supabasePublishableKey.startsWith('eyJ')))return null;
+  if(!supabasePublishableKey.startsWith('sb_publishable_')){
+    try {
+      const parts=supabasePublishableKey.split('.');
+      if(parts.length!==3)return null;
+      const payload=JSON.parse(atob(parts[1].replace(/-/g,'+').replace(/_/g,'/')));
+      if(payload.role!=='anon')return null;
+    }catch{return null;}
+  }
   return {supabaseUrl,supabasePublishableKey};
 }
 export function sanitizeUsername(raw){

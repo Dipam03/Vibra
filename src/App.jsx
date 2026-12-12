@@ -14,7 +14,7 @@ function SocialApp({model}) {
   return <div className={`app-shell view-${model.view}`}>
     <LegacySidebar html={model.sidebar}/>
     <div className="center-panel">
-      <TopHeader view={model.view} unread={model.unread}/>
+      <TopHeader view={model.view} unread={model.unread} chatUnread={model.chatUnread}/>
       <Screen view={model.view} html={model.screen}/>
     </div>
     <LegacyRightRail html={model.rightRail}/>

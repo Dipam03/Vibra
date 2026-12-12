@@ -227,3 +227,10 @@
   .auth-verification-help{align-items:flex-start;flex-direction:column;}
   .auth-verification-help button{min-height:42px;width:100%;}
 }
+
+/* Consistent keyboard accessibility, compact mobile auth and comfortable touch targets. */
+:where(button,a,input,textarea,select):focus-visible{outline:2px solid #e85866;outline-offset:3px;}
+.auth-verification-help button:disabled{opacity:.52;cursor:wait;}
+@media(max-width:700px){.auth-card{min-width:0}.auth-verification-help{font-size:12px}.auth-verification-help button{min-height:44px}.mobile-head-actions{flex-shrink:0}.post-caption,.message-bubble,.profile-bio{overflow-wrap:anywhere}.mobile-bottom button{min-height:48px}.chat-compose{padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}}
+
+.mobile-head-actions .icon-btn{position:relative}.vibra-unread-badge{position:absolute;top:1px;right:1px;min-width:18px;height:18px;padding:0 4px;border:2px solid var(--panel,#121212);border-radius:12px;background:#e63c52;color:white;display:grid;place-items:center;font-weight:800;font-size:10px;line-height:1;pointer-events:none}.auth-verification-help{flex-wrap:wrap}

@@ -5,9 +5,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { isAndroidApp, firebaseAvailable, registerNativePush, getCurrentPushToken } from '../native/pushNotifications.js';
-import {authRedirectUrl,normalizePublicConfig,profileUsernameCandidates,friendlyAuthError} from '../lib/auth-utils.js';
+import {authRedirectUrl,CANONICAL_WEB_URL,normalizePublicConfig,profileUsernameCandidates,friendlyAuthError} from '../lib/auth-utils.js';
 const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-public-supabase')||'null');}catch{return null;}})();
-const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || window.VIBRA_CONFIG || {};
+const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || {};
 const ready = !!normalizePublicConfig(config);
 const AUTH_REDIRECT=authRedirectUrl(location.origin);
 const IS_NATIVE_ANDROID=Capacitor.isNativePlatform() || __VIBRA_ANDROID_BUILD__ === true;
@@ -16,7 +16,7 @@ const NATIVE_OAUTH_REDIRECT='vibra://auth';
 // to the one stable production origin, regardless of preview/GitHub Pages host.
 // This exact URL must also be allowed by Supabase Auth -> URL Configuration.
 // Supabase's default Site URL (localhost:3000) cannot be fixed in browser code.
-const EMAIL_CONFIRM_REDIRECT='https://vibra-tawny.vercel.app/';
+const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL;
 
 const sdkLoadError = null;
 const db = ready ? createClient(config.supabaseUrl, config.supabasePublishableKey, {
@@ -37,7 +37,7 @@ const S = {
   reelActiveId:null, reelStartId:null, reelTag:'', reelOffset:0, reelHasMore:true, reelLoadingMore:false,
   reelProgress:new Map(), reelInterests:{}, reelUpdatedAt:0, reelTracking:new Set(), reelPersistTimer:0, reelLastLocalSave:0,
   homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set(), feedPending:false, feedError:null,
-  pushPreferences:{enabled:true,messages:true,likes:true,comments:true,follows:true}, pushRegistered:false
+  pushPreferences:{enabled:true,messages:true,likes:true,comments:true,follows:true,mentions:true,stories:true,suggestions:true}, pushRegistered:false, activityUnread:0, chatUnread:0
 };
 const ICON_PATHS = {
   'house':'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-8h6v8"/>',
@@ -319,11 +319,12 @@ async function upload(file, bucket='media') {
   return path;
 }
 async function privateUrl(path) {
-  if(!path) return '';
+  const owner=uid();if(!path||!owner)return '';
   const c=S.signed.get(path);
   if(c && c.expires>Date.now()) return c.url;
   const {data,error}=await db.storage.from('media').createSignedUrl(path,3600);
   if(error) throw error;
+  if(uid()!==owner)return '';
   S.signed.set(path,{url:data.signedUrl,expires:Date.now()+3300000});
   return data.signedUrl;
 }
@@ -355,7 +356,7 @@ function render() {
   const frame={
     kind:'app', view:S.view, loading:!!S.loading,
     sidebar:sidebar(), rightRail:rightRail(), screen:screen(), modal:modalMarkup(),
-    meAvatar:avatar(S.me,'xs'), username:S.me?.username||'member', unread:unreadCount()
+    meAvatar:avatar(S.me,'xs'), username:S.me?.username||'member', unread:unreadCount(), chatUnread:chatUnreadCount()
   };
   if (typeof window.__VIBRA_REACT_RENDER__==='function') window.__VIBRA_REACT_RENDER__(frame);
   else {
@@ -367,7 +368,7 @@ function render() {
 function sidebar() {
   const tabs=[['home','house','Home'],['search','search','Search'],['explore','compass','Explore'],['reels','clapperboard','Reels'],['messages','send','Messages'],['notifications','heart','Notifications'],['create','square-plus','Create'],['profile','circle-user-round','Profile']];
   return `<aside class="sidebar"><button class="brand" data-action="nav" data-view="home"><span class="brand-emblem">v.</span><span>vibra<span class="brand-dot">.</span></span></button>
-    <div class="side-caption">YOUR SPACE, YOUR PEOPLE</div><nav class="side-nav">${tabs.map(([view,icon,label])=>`<button class="nav-item ${S.view===view?'active':''}" data-action="${view==='create'?'open-create':'nav'}" data-view="${view}">${I(icon,23)}<span>${label}</span>${view==='notifications'&&unreadCount()?`<b class="count-dot">${num(unreadCount())}</b>`:''}</button>`).join('')}</nav>
+    <div class="side-caption">YOUR SPACE, YOUR PEOPLE</div><nav class="side-nav">${tabs.map(([view,icon,label])=>`<button class="nav-item ${S.view===view?'active':''}" data-action="${view==='create'?'open-create':'nav'}" data-view="${view}">${I(icon,23)}<span>${label}</span>${view==='notifications'&&unreadCount()?`<b class="count-dot">${num(unreadCount())}</b>`:view==='messages'&&chatUnreadCount()?`<b class="count-dot">${num(chatUnreadCount())}</b>`:''}</button>`).join('')}</nav>
     <div class="sidebar-bottom">${installButton('nav-item install-nav')}<button class="nav-item" data-action="open-settings">${I('settings',23)}<span>Settings</span></button><button class="my-side" data-action="nav" data-view="profile">${avatar(S.me)}<span><strong>${h(name(S.me))}</strong><small>@${h(S.me?.username)}</small></span>${I('ellipsis',20)}</button></div></aside>`;
 }
 function mobileNav() {
@@ -382,7 +383,8 @@ function rightRail() {
     <div class="recommendations">${S.suggestions.slice(0,5).map(p=>`<div class="person-suggest"><button data-action="profile" data-id="${p.id}">${avatar(p)}<span><strong>${h(p.username)}</strong><small>${h(p.display_name || 'Discover someone new')}</small></span></button><button class="tiny-follow" data-action="follow" data-id="${p.id}">Follow</button></div>`).join('')||'<p class="muted small">Find more people in Search.</p>'}</div>
     <div class="rail-footer">About · Help · Privacy · Terms<br>© ${new Date().getFullYear()} Vibra Social</div></aside>`;
 }
-function unreadCount() { return S.notifications.filter(n=>!n.is_read).length; }
+function unreadCount() { return S.activityUnread; }
+function chatUnreadCount() { return S.chatUnread; }
 function screen() {
   if(S.loading) return `<div class="loading-content"><div class="spinner"></div><p>Finding your moments...</p></div>`;
   switch(S.view){
@@ -460,11 +462,12 @@ function searchResultsMarkup() {
   return `<h3 class="result-heading">People</h3><div class="result-list">${S.searchResults.map(p=>`<button class="result-user" data-action="profile" data-id="${p.id}">${avatar(p,'lg')}<span><strong>${h(p.username)} ${badge(p)}</strong><small>${h(name(p))}</small></span>${I('chevron-right',19)}</button>`).join('')||'<p class="muted">No matching people.</p>'}</div><h3 class="result-heading">Posts</h3><div class="explore-grid search-grid">${S.searchPosts.map(p=>{const m=p.media?.[0];return `<button class="explore-item" data-action="${p.is_reel?'open-reel':'comments'}" data-id="${p.id}">${m?(m.media_type==='video'?dataVid(m.storage_path,'tile-media'):dataImg(m.storage_path,'Post photo','tile-media')):''}${p.is_reel?reelViewMarkup(p.id,'tile-views'):''}</button>`}).join('')||'<p class="muted">No matching captions.</p>'}</div>`;
 }
 function notificationsMarkup() {
+  const activity=S.notifications.filter(n=>n.kind!=='message');
   return `<div class="content-page notifications-page"><div class="section-heading"><div><p class="eyebrow">THE LITTLE THINGS</p><h1>Activity<span class="brand-dot">.</span></h1><p>All the love, all in one place.</p></div><button class="outline-btn" data-action="read-all">${I('check-check',17)} Mark read</button></div>
-    <div class="activity-list">${S.notifications.length?S.notifications.map(n=>{
-      const p=getProfile(n.actor_id)||{}; const messages={like:'liked your post',comment:'commented on your post',follow:'started following you',follow_request:'requested to follow you',follow_accept:'accepted your follow request',message:'sent you a message'};
-      const go=['like','comment'].includes(n.kind)?'notification-post':n.kind==='message'?'notification-chat':'profile';
-      return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${go}" data-id="${n.target_id||n.actor_id}" data-actor="${n.actor_id}">${avatar(p,'md')}<span><strong>${h(p.username||'someone')} ${badge(p)}</strong> ${h(messages[n.kind]||'interacted with you')}<small>${niceTime(n.created_at)} ago</small></span></button>${n.kind==='follow_request'?`<button class="primary-btn btn-small" data-action="accept-follow" data-id="${n.actor_id}">Confirm</button>`:I('chevron-right',18,'activity-arrow')}</div>`;
+    <div class="activity-list">${activity.length?activity.map(n=>{
+      const p=getProfile(n.actor_id)||{}; const messages={like:'liked your post',comment:'commented on your post',follow:'started following you',follow_request:'requested to follow you',follow_accept:'accepted your follow request',message:'sent you a message',mention:'mentioned you',story_mention:'mentioned you in a story',story_like:'liked your story',friend_joined:'is new to Vibra and connected to someone you follow'};
+      const go=['like','comment','mention'].includes(n.kind)?'notification-post':['story_like','story_mention'].includes(n.kind)?'notification-story':'profile';
+      return `<div class="activity-item ${n.is_read?'':'unread'}"><button class="activity-person" data-action="${go}" data-id="${n.target_id||n.actor_id}" data-actor="${n.actor_id}" data-notification="${n.id}" data-kind="${n.kind}">${avatar(p,'md')}<span><strong>${h(p.username||'someone')} ${badge(p)}</strong> ${h(messages[n.kind]||'interacted with you')}<small>${niceTime(n.created_at)} ago</small></span></button>${n.kind==='follow_request'?`<button class="primary-btn btn-small" data-action="accept-follow" data-id="${n.actor_id}">Confirm</button>`:I('chevron-right',18,'activity-arrow')}</div>`;
     }).join(''):emptyState('heart','All quiet for now','When people interact with you, you’ll see it here.','','')}</div></div>`;
 }
 function sharedMessage(postId){
@@ -598,7 +601,7 @@ function modalMarkup() {
   if(m.type==='settings') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog settings-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">YOUR ACCOUNT</span><h2>Settings</h2></div>${close}</div>
     <div class="settings-row"><div>${I('lock-keyhole',22)}<span><strong>Private account</strong><small>Only approved followers can see your posts</small></span></div><button class="switch ${S.me?.is_private?'checked':''}" data-action="toggle-private" role="switch" aria-checked="${!!S.me?.is_private}"><span></span></button></div>
     <div class="privacy-section"><h3>Privacy and interactions</h3><label class="privacy-control"><span><strong>Who can comment</strong><small>Applies to new comments on your posts</small></span><select data-setting="comment_privacy"><option value="everyone" ${S.me?.comment_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.comment_privacy==='followers'?'selected':''}>Followers</option><option value="off" ${S.me?.comment_privacy==='off'?'selected':''}>Off</option></select></label><label class="privacy-control"><span><strong>Who can message me</strong><small>New contacts go to Message requests</small></span><select data-setting="message_privacy"><option value="everyone" ${S.me?.message_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.message_privacy==='followers'?'selected':''}>Followers</option><option value="none" ${S.me?.message_privacy==='none'?'selected':''}>Nobody</option></select></label><label class="privacy-control"><span><strong>Who sees my stories</strong><small>Followers means approved followers only</small></span><select data-setting="story_audience"><option value="everyone" ${S.me?.story_audience==='everyone'?'selected':''}>Everyone allowed by account privacy</option><option value="followers" ${S.me?.story_audience==='followers'?'selected':''}>Followers only</option></select></label></div>
-    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Choose which Vibra activities can notify your Android phone.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'<button type="button" data-action="enable-native-push" class="outline-btn">Enable on phone</button>':'<span class="muted small">FCM setup is still required for push alerts.</span>'}</div></form>`:''}
+    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Choose which Vibra activities can notify your Android phone.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'<button type="button" data-action="enable-native-push" class="outline-btn">Enable on phone</button>':'<span class="muted small">FCM setup is still required for push alerts.</span>'}</div></form>`:''}
     <div class="settings-row"><div>${I('sun-moon',22)}<span><strong>Light appearance</strong><small>Switch between light and dark</small></span></div><button class="switch ${S.light?'checked':''}" data-action="toggle-theme" role="switch" aria-checked="${!!S.light}"><span></span></button></div>
     ${installSettingsLink}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
   if(m.type==='password') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Update password</h2>${close}</div><form data-form="new-password"><label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label><button type="submit" class="primary-btn btn-full">Update password</button></form></div></div>`;
@@ -658,33 +661,40 @@ function closeModal() {
 // ────────── Supabase queries ──────────
 function check(res){ if(res.error) throw res.error; return res.data||[]; }
 async function ensureProfiles(ids) {
+  const owner=uid();if(!owner)return;
   const missing=[...new Set((ids||[]).filter(Boolean))].filter(id=>!S.people.has(id));
   if(!missing.length) return;
   for(let i=0;i<missing.length;i+=80) {
     const people=check(await db.from('profiles').select('*').in('id',missing.slice(i,i+80)));
+    if(uid()!==owner)return;
     people.forEach(p=>S.people.set(p.id,{...S.people.get(p.id),...p}));
   }
 }
 async function fetchMe() {
+  const owner=uid(), user=S.user;if(!owner)return;
   // OAuth users and old accounts can exist in auth.users without a profile row.
   // First allow an existing auth trigger to finish, then try RLS-scoped self-creation.
   let profile=null;
   for(let attempt=0;attempt<3;attempt++){
-    const res=await db.from('profiles').select('*').eq('id',uid()).maybeSingle();
+    const res=await db.from('profiles').select('*').eq('id',owner).maybeSingle();
+    if(uid()!==owner)return;
     if(res.error)throw res.error;
     profile=res.data;
     if(profile)break;
     if(attempt<2)await new Promise(resolve=>setTimeout(resolve,200*(attempt+1)));
   }
   if(!profile){
-    const candidates=profileUsernameCandidates(S.user);
+    if(uid()!==owner)return;
+    const candidates=profileUsernameCandidates(user);
     const display_name=String(S.user?.user_metadata?.display_name||S.user?.user_metadata?.full_name||S.user?.email?.split('@')[0]||'Vibra member').trim().slice(0,80);
     let problem=null;
     for(const username of candidates){
-      const res=await db.from('profiles').insert({id:uid(),username,display_name}).select('*').single();
+      const res=await db.from('profiles').insert({id:owner,username,display_name}).select('*').single();
+      if(uid()!==owner)return;
       if(!res.error){profile=res.data;break;}
       if(res.error.code==='23505'){
-        const already=await db.from('profiles').select('*').eq('id',uid()).maybeSingle();
+        const already=await db.from('profiles').select('*').eq('id',owner).maybeSingle();
+        if(uid()!==owner)return;
         if(already.error)throw already.error;
         if(already.data){profile=already.data;break;}
         continue;
@@ -693,20 +703,23 @@ async function fetchMe() {
     }
     if(!profile)throw Error('Login succeeded, but your profile is missing. '+(problem?friendlyAuthError(problem):'Could not create a unique username.')+' See PROFILE-REPAIR.sql in the project.');
   }
+  if(uid()!==owner)return;
   S.me=profile;S.bootError=null;
   S.people.set(profile.id,{...S.people.get(profile.id),...profile});
 }
 
 async function fetchRelations() {
+  const owner=uid();if(!owner)return;
   const [f,b]=await Promise.all([
     db.from('follows').select('following_id,status').eq('follower_id',uid()),
     db.from('blocks').select('blocked_id').eq('blocker_id',uid())
   ]);
+  if(uid()!==owner)return;
   S.following=new Map(check(f).map(x=>[x.following_id,x.status]));
   S.blocked=new Set(check(b).map(x=>x.blocked_id));
 }
 async function hydratePosts(rows) {
-  if(!rows.length)return [];
+  const owner=uid();if(!owner||!rows.length)return [];
   const ids=rows.map(x=>x.id);
   const [med,li,com,saved]=await Promise.all([
     db.from('post_media').select('*').in('post_id',ids).order('position'),
@@ -714,6 +727,7 @@ async function hydratePosts(rows) {
     db.from('comments').select('post_id').in('post_id',ids),
     db.from('saved_posts').select('post_id').eq('user_id',uid()).in('post_id',ids)
   ]);
+  if(uid()!==owner)return [];
   const media=check(med), likes=check(li), comments=check(com), savedIds=check(saved);
   ids.forEach(id=>S.saved.delete(id));
   savedIds.forEach(x=>S.saved.add(x.post_id));
@@ -733,8 +747,9 @@ async function fetchFeed() {
   const owner=uid(), token=S.screenToken;
   const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).range(0,17));
   if(uid()!==owner)return;
-  S.feed=await hydratePosts(rows);
-  if(uid()!==owner)return;
+  const hydratedFirst=await hydratePosts(rows);
+  if(uid()!==owner||S.screenToken!==token)return;
+  S.feed=hydratedFirst;
   // Load later posts only after first screen has been painted. Never block login.
   setTimeout(async()=>{
     if(uid()!==owner||S.view!=='home'||S.screenToken!==token)return;
@@ -792,21 +807,25 @@ async function loadMoreReels(){
   finally{S.reelLoadingMore=false;}
 }
 async function fetchStories() {
+  const owner=uid();if(!owner)return;
   const rows=check(await db.from('stories').select('*').gt('expires_at',new Date().toISOString()).order('created_at',{ascending:false}).limit(60));
+  if(uid()!==owner)return;
   S.stories=rows;
   await ensureProfiles(rows.map(x=>x.user_id));
 }
 async function fetchSuggestions() {
+  const owner=uid();if(!owner)return;
   const rows=check(await db.from('profiles').select('*').neq('id',uid()).order('created_at',{ascending:false}).limit(30));
+  if(uid()!==owner)return;
   rows.forEach(p=>S.people.set(p.id,{...S.people.get(p.id),...p}));
   S.suggestions=rows.filter(p=>!S.following.has(p.id)&&!S.blocked.has(p.id)).slice(0,8);
 }
 async function fetchPushPreferences(){
-  if(!S.user)return;
-  const {data,error}=await db.from('push_preferences').select('enabled,messages,likes,comments,follows')
+  const owner=uid();if(!owner)return;
+  const {data,error}=await db.from('push_preferences').select('enabled,messages,likes,comments,follows,mentions,stories,suggestions')
     .eq('user_id',uid()).maybeSingle();
   if(error){console.warn('Push preferences unavailable',error.message);return;}
-  if(data)S.pushPreferences={...S.pushPreferences,...data};
+  if(uid()===owner&&data)S.pushPreferences={...S.pushPreferences,...data};
 }
 async function saveNativePushToken(token){
   if(!isAndroidApp||!firebaseAvailable||!S.user||!token)return;
@@ -817,12 +836,13 @@ async function saveNativePushToken(token){
   else S.pushRegistered=true;
 }
 async function startPushForAccount(){
-  if(!isAndroidApp||!S.user)return;
+  const owner=uid();if(!isAndroidApp||!owner)return;
   await fetchPushPreferences();
+  if(uid()!==owner)return;
   if(S.pushPreferences.enabled){
     try {
       const state=await registerNativePush({askPermission:false});
-      if(state?.token)await saveNativePushToken(state.token);
+      if(uid()===owner&&state?.token)await saveNativePushToken(state.token);
     }catch(error){console.warn('FCM resume failed',error);}
   }
 }
@@ -839,9 +859,11 @@ async function openNativeNotification(payload){
   if(n.kind==='message'&&n.target_id){
     await navigate('messages');
     await openChat(n.target_id);
-  } else if(['like','comment'].includes(n.kind)&&n.target_id){
+  } else if(['like','comment','mention'].includes(n.kind)&&n.target_id){
     await openComments(n.target_id);
-  } else if(['follow','follow_request','follow_accept'].includes(n.kind)&&n.actor_id){
+  } else if(n.kind==='story_mention'||n.kind==='story_like'){
+    await openStory(n.kind==='story_like'?uid():n.actor_id);
+  } else if(['follow','follow_request','follow_accept','friend_joined'].includes(n.kind)&&n.actor_id){
     await showProfile(n.actor_id);
   } else await navigate('notifications');
 }
@@ -857,15 +879,26 @@ window.addEventListener('vibra:push-status',event=>{
 });
 
 async function fetchNotifications() {
-  const rows=check(await db.from('notifications').select('*').eq('user_id',uid()).order('created_at',{ascending:false}).limit(75));
-  S.notifications=rows; await ensureProfiles(rows.map(x=>x.actor_id));
+  const owner=uid();if(!owner)return;
+  const [activity,messages,activityCount,chatCount]=await Promise.all([
+    db.from('notifications').select('*').eq('user_id',owner).neq('kind','message').order('created_at',{ascending:false}).limit(75),
+    db.from('notifications').select('*').eq('user_id',owner).eq('kind','message').eq('is_read',false).order('created_at',{ascending:false}).limit(100),
+    db.from('notifications').select('id',{count:'exact',head:true}).eq('user_id',owner).neq('kind','message').eq('is_read',false),
+    db.from('notifications').select('id',{count:'exact',head:true}).eq('user_id',owner).eq('kind','message').eq('is_read',false)
+  ]);
+  if(uid()!==owner)return;
+  const rows=[...check(activity),...check(messages)];
+  S.notifications=rows;S.activityUnread=activityCount.count??rows.filter(n=>n.kind!=='message'&&!n.is_read).length;S.chatUnread=chatCount.count??rows.filter(n=>n.kind==='message'&&!n.is_read).length;
+  await ensureProfiles(rows.map(x=>x.actor_id));
 }
 async function fetchConversations() {
-  const id=uid();
+  const id=uid();if(!id)return;
   const rows=check(await db.from('conversations').select('*').or(`created_by.eq.${id},recipient_id.eq.${id}`).order('created_at',{ascending:false}).limit(120));
+  if(uid()!==id)return;
   S.chatSummaries=new Map();
   if(rows.length){
     const previews=check(await db.from('messages').select('id,conversation_id,sender_id,body,media_type,shared_post_id,created_at,read_at').in('conversation_id',rows.map(c=>c.id)).order('created_at',{ascending:false}).limit(500));
+    if(uid()!==id)return;
     previews.forEach(m=>{
       const old=S.chatSummaries.get(m.conversation_id)||{unread:0,last:null};
       if(!old.last)old.last=m;
@@ -874,15 +907,23 @@ async function fetchConversations() {
     });
     rows.sort((a,b)=>new Date(S.chatSummaries.get(b.id)?.last?.created_at||b.created_at)-new Date(S.chatSummaries.get(a.id)?.last?.created_at||a.created_at));
   }
+  if(uid()!==id)return;
   S.conversations=rows; await ensureProfiles(rows.flatMap(c=>[c.created_by,c.recipient_id]));
 }
 async function fetchMessages(id) {
-  const rows=check(await db.from('messages').select('*').eq('conversation_id',id).order('created_at',{ascending:true}).limit(200));
-  S.messages=rows;
+  const owner=uid();if(!owner)return;
+  const rows=check(await db.from('messages').select('*').eq('conversation_id',id).order('created_at',{ascending:false}).limit(200));
+  if(uid()!==owner||S.activeChat!==id)return;
+  S.messages=rows.reverse();
   const related=[...new Set(rows.map(m=>m.shared_post_id).filter(Boolean))].filter(id=>!S.posts.has(id));
   if(related.length){const posts=check(await db.from('posts').select('*').in('id',related).limit(100));await hydratePosts(posts);}
-  const {error}=await db.from('messages').update({read_at:new Date().toISOString()}).eq('conversation_id',id).neq('sender_id',uid()).is('read_at',null);
+  if(uid()!==owner||S.activeChat!==id)return;
+  const {error}=await db.from('messages').update({read_at:new Date().toISOString()}).eq('conversation_id',id).neq('sender_id',owner).is('read_at',null);
   if(error)console.warn('Could not mark messages read:',error.message);
+  if(uid()===owner&&S.activeChat===id){
+    const {error:readError}=await db.from('notifications').update({is_read:true}).eq('user_id',owner).eq('kind','message').eq('target_id',id).eq('is_read',false);
+    if(!readError)await fetchNotifications();
+  }
 }
 async function fetchSavedPosts() {
   const rows=check(await db.from('saved_posts').select('post_id').eq('user_id',uid()).order('created_at',{ascending:false}).limit(120));
@@ -1298,9 +1339,12 @@ async function newChat(otherId) {
   closeModal();S.inboxTab=data.recipient_id===uid()&&data.status==='pending'?'requests':'chats';S.activeChat=data.id;await loadScreen('messages');await openChat(data.id);
 }
 async function openChat(id) {
-  S.activeChat=id;
+  const owner=uid();if(!owner)return;
+  S.activeChat=id;S.messages=[];render();
   await fetchMessages(id);
+  if(uid()!==owner||S.activeChat!==id)return;
   if(S.chatChannel)await db.removeChannel(S.chatChannel);
+  if(uid()!==owner||S.activeChat!==id)return;
   S.chatChannel=db.channel(`vibra-dm-${id}`).on('postgres_changes',{event:'*',schema:'public',table:'messages',filter:`conversation_id=eq.${id}`},async()=>{
     if(S.activeChat===id&&S.view==='messages'){try{await fetchMessages(id);await fetchConversations();render();scrollChat();}catch(e){console.warn(e);}}
   }).subscribe();
@@ -1323,7 +1367,9 @@ async function sharePost(id){
  showModal('share-post',{postId:id});
 }
 async function copyShareLink(id){
- const url=`${location.origin}${location.pathname}?${S.posts.get(id)?.is_reel?'reel':'post'}=${encodeURIComponent(id)}`;
+ const shareUrl=new URL(CANONICAL_WEB_URL);
+ shareUrl.searchParams.set(S.posts.get(id)?.is_reel?'reel':'post',id);
+ const url=shareUrl.href;
  try{await navigator.clipboard.writeText(url);toast('Post link copied');}
  catch{window.prompt('Copy this link:',url);}
 }
@@ -1357,8 +1403,8 @@ async function switchAccount(){
  await signOut();S.authMode='login';renderAuth();toast('Choose an account and sign in');
 }
 async function readAllNotifications() {
-  const {error}=await db.from('notifications').update({is_read:true}).eq('user_id',uid()).eq('is_read',false);
-  if(error)throw error;S.notifications.forEach(x=>x.is_read=true);render();
+  const {error}=await db.from('notifications').update({is_read:true}).eq('user_id',uid()).neq('kind','message').eq('is_read',false);
+  if(error)throw error;S.notifications.forEach(x=>{if(x.kind!=='message')x.is_read=true});S.activityUnread=0;render();
 }
 
 // ────────── Auth and configuration ──────────
@@ -1382,12 +1428,13 @@ function renderProfileLoading(){
 function renderAuth() {
   const signup=S.authMode==='signup';
   setAppHtml(`<main class="auth-layout"><section class="auth-showcase"><div class="auth-logo"><span class="brand-emblem">v.</span> vibra<span class="brand-dot">.</span></div><div class="showcase-content"><span class="showcase-tag">✦ A LITTLE MORE CONNECTED</span><h1>Life is better<br>when we <em>share it.</em></h1><p>A home for your favorite moments, the people you love, and everything in between.</p><div class="showcase-collage"><div class="collage-tall"><span>Collect moments.<br>Not things.</span></div><div class="collage-small one">${I('heart',36)}</div><div class="collage-small two">${I('sparkles',33)}</div></div></div><div class="showcase-footer">A place to be you. © ${new Date().getFullYear()} Vibra</div></section>
-    <section class="auth-main"><div class="auth-card"><div class="auth-mobile-brand"><span class="brand-emblem">v.</span> vibra<span class="brand-dot">.</span></div><span class="eyebrow">WELCOME TO VIBRA</span><h2>${signup?'Create your account':'Good to have you back.'}</h2><p class="auth-subtitle">${signup?'Join a community made for the moments that matter.':'Your people and your favorite moments are waiting.'}</p><div class="auth-tabs"><button data-action="auth-mode" data-mode="login" class="${!signup?'selected':''}">Log in</button><button data-action="auth-mode" data-mode="signup" class="${signup?'selected':''}">Sign up</button></div>
+    <section class="auth-main"><div class="auth-card"><div class="auth-mobile-brand"><span class="brand-emblem">v.</span> vibra<span class="brand-dot">.</span></div><span class="eyebrow">WELCOME TO VIBRA</span><h2>${signup?'Create your account':'Welcome back'}</h2><p class="auth-subtitle">${signup?'Join a community made for the moments that matter.':'Your people and your favorite moments are waiting.'}</p><div class="auth-tabs"><button data-action="auth-mode" data-mode="login" class="${!signup?'selected':''}">Log in</button><button data-action="auth-mode" data-mode="signup" class="${signup?'selected':''}">Sign up</button></div>
     <form data-form="auth">${signup?`<label>Display name<input name="display_name" maxlength="80" required placeholder="Your name" autocomplete="name" /></label><label>Username<input name="username" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" required placeholder="your_username" autocomplete="username" /></label>`:''}<label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com" value="${a(S.loginEmail||'')}" /></label><label>Password<input name="password" type="password" minlength="8" required autocomplete="${signup?'new-password':'current-password'}" placeholder="At least 8 characters" /></label>${!signup?`<button type="button" class="forgot" data-action="forgot-password">Forgot password?</button>`:''}<button class="primary-btn btn-full auth-submit" type="submit">${signup?'Create account':'Log in'} ${I('arrow-right',18)}</button></form>
-    ${!signup?'<div class="auth-verification-help"><span>Verification email opening localhost?</span><button type="button" data-action="resend-confirmation">Resend verification link</button></div>':''}<div class="recent-accounts">${!signup&&recentAccounts().length?`<small>RECENT ACCOUNTS</small><div>${recentAccounts().map(email=>`<button type="button" data-action="choose-account" data-email="${a(email)}">${I('circle-user-round',16)} ${h(email)}</button>`).join('')}</div>`:''}</div><div class="auth-divider"><span>or continue with</span></div><button class="google-btn" data-action="google-auth"><strong class="google-g">G</strong> Google</button>${IS_NATIVE_ANDROID ? '' : `<div class="auth-install">${installButton('outline-btn auth-install-btn')}</div>`}<p class="auth-disclaimer">By continuing, you agree to use this social space respectfully. ${signup?'Check your email to confirm your account if verification is enabled.':''}</p></div></section></main>`);
+    ${!signup?'<div class="auth-verification-help"><span>Missing your verification email?</span><button type="button" data-action="resend-confirmation">Resend verification link</button></div>':''}<div class="recent-accounts">${!signup&&recentAccounts().length?`<small>RECENT ACCOUNTS</small><div>${recentAccounts().map(email=>`<button type="button" data-action="choose-account" data-email="${a(email)}">${I('circle-user-round',16)} ${h(email)}</button>`).join('')}</div>`:''}</div><div class="auth-divider"><span>or continue with</span></div><button class="google-btn" data-action="google-auth"><strong class="google-g">G</strong> Google</button>${IS_NATIVE_ANDROID ? '' : `<div class="auth-install">${installButton('outline-btn auth-install-btn')}</div>`}<p class="auth-disclaimer">By continuing, you agree to use this social space respectfully. ${signup?'Check your email to confirm your account if verification is enabled.':''}</p></div></section></main>`);
   icons();
 }
 let currentBoot = null, bootUserId = null;
+let lastResendAt=0, resendPending=false;
 async function bootstrapUser(user) {
   if(!user)return;
   if(S.user?.id===user.id && S.me)return;
@@ -1405,6 +1452,8 @@ async function bootstrapUser(user) {
     S.reelPausedByUser.clear();S.reelTracking.clear();readReelState();render();
     try {
       await fetchMe();
+      if(uid()!==user.id||!S.me)return;
+      clearTimeout(profileSlowTimer);
       void startPushForAccount();
       // Optional social tables must not turn a valid Auth session into a failed login.
       // RLS still controls what a signed-in user can see on the server.
@@ -1428,9 +1477,10 @@ async function bootstrapUser(user) {
         const r=check(await db.from('posts').select('*').eq('id',reel).eq('is_reel',true).limit(1));
         if(r[0]){await hydratePosts(r);await openReelFromPost(reel);}
       }else if(q&&/^[0-9a-f-]{36}$/i.test(q))await openComments(q);
-    } catch(e){clearTimeout(profileSlowTimer);S.bootError=friendlyAuthError(e);onError(e);render();}
+    } catch(e){if(uid()===user.id){S.bootError=friendlyAuthError(e);onError(e);render();}}finally{clearTimeout(profileSlowTimer);}
   })();
-  try{return await currentBoot;}finally{currentBoot=null;bootUserId=null;}
+  const thisBoot=currentBoot;
+  try{return await thisBoot;}finally{if(currentBoot===thisBoot){currentBoot=null;bootUserId=null;}}
 }
 function subscribeGlobal() {
   if(S.channel)db.removeChannel(S.channel);
@@ -1460,13 +1510,14 @@ async function signOut() {
     if(error)console.warn('Could not unregister push token on logout',error.message);
   }
   S.pushRegistered=false;
+  S.screenToken++;
   closeModal();
   if(S.channel)await db.removeChannel(S.channel);
   if(S.chatChannel)await db.removeChannel(S.chatChannel);
   const {error}=await db.auth.signOut({scope:'local'});if(error)throw error;
   if(S.reelPersistTimer){clearTimeout(S.reelPersistTimer);S.reelPersistTimer=0;}
   S.reelActiveId=null;S.reelStartId=null;S.reelTag='';S.reelProgress.clear();S.reelInterests={};
-  S.user=null;S.me=null;S.channel=null;S.chatChannel=null;S.people.clear();S.posts.clear();S.conversations=[];S.messages=[];S.chatSummaries.clear();S.activeChat=null;S.following.clear();S.blocked.clear();S.saved.clear();S.storyStats.clear();S.postSeen.clear();S.signed.clear();render();
+  S.user=null;S.me=null;S.channel=null;S.chatChannel=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.people.clear();S.posts.clear();S.conversations=[];S.messages=[];S.chatSummaries.clear();S.activeChat=null;S.following.clear();S.blocked.clear();S.saved.clear();S.storyStats.clear();S.postSeen.clear();S.signed.clear();render();
 }
 
 // ────────── Input events ──────────
@@ -1477,6 +1528,10 @@ document.addEventListener('click', async e=>{
   if(action==='close-modal' && (btn.classList.contains('modal-backdrop')||btn.classList.contains('story-backdrop')) && e.target!==btn)return;
   e.preventDefault();
   try {
+    if(btn.dataset.notification&&S.user){
+      const {error}=await db.from('notifications').update({is_read:true}).eq('user_id',uid()).eq('id',btn.dataset.notification);
+      if(!error)void fetchNotifications().then(()=>render()).catch(()=>{});
+    }
     switch(action) {
       case 'reload-app':location.reload();break;
       case 'retry-profile':{
@@ -1485,23 +1540,24 @@ document.addEventListener('click', async e=>{
         else location.reload();
         break;
       }
-      case 'auth-mode': S.authMode=btn.dataset.mode;render();break;
+      case 'auth-mode': S.loginEmail=document.querySelector('.auth-card input[name=email]')?.value?.trim()||S.loginEmail;S.authMode=btn.dataset.mode;render();break;
       case 'resend-confirmation': {
+        if(resendPending)return;
+        if(Date.now()-lastResendAt<60000)throw Error('Please wait one minute before requesting another verification email.');
         const email=String(document.querySelector('.auth-card input[name=email]')?.value||S.loginEmail||'').trim().toLowerCase();
         if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter your registration email address first.');
-        const {error}=await db.auth.resend({
-          type:'signup',
-          email,
-          options:{emailRedirectTo:EMAIL_CONFIRM_REDIRECT}
-        });
-        if(error)throw error;
-        S.loginEmail=email;
-        toast('New verification email requested. Check your inbox for the Vibra link.');
+        resendPending=true;btn.disabled=true;
+        try {
+          const {error}=await db.auth.resend({type:'signup',email,options:{emailRedirectTo:EMAIL_CONFIRM_REDIRECT}});
+          if(error)throw error;
+          lastResendAt=Date.now();S.loginEmail=email;
+          toast('Verification email requested. Check your inbox and spam folder. Use only the newest link.');
+        } finally {resendPending=false;if(btn.isConnected)btn.disabled=false;}
         break;
       }
       case 'forgot-password': {
-        const email=document.querySelector('[name=email]')?.value?.trim();
-        if(!email)throw Error('Enter your email address first');
+        const email=String(document.querySelector('.auth-card input[name=email]')?.value||S.loginEmail||'').trim().toLowerCase();
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter a valid email address first');
         const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:EMAIL_CONFIRM_REDIRECT});if(error)throw error;
         toast('Password reset link sent, if the account exists');break;
       }
@@ -1589,6 +1645,7 @@ document.addEventListener('click', async e=>{
       case 'open-chat':await openChat(id);break;
       case 'close-chat':S.activeChat=null;render();break;
       case 'notification-post':closeModal();await openComments(id);break;
+      case 'notification-story':closeModal();await openStory(btn.dataset.kind==='story_like'?uid():btn.dataset.actor);break;
       case 'notification-chat':closeModal();await navigate('messages');await openChat(id);break;
     }
   } catch(err){onError(err);}
@@ -1633,7 +1690,7 @@ document.addEventListener('submit',async e=>{
       const prefs={
         user_id:uid(), enabled:values.has('enabled'),
         messages:values.has('messages'),likes:values.has('likes'),
-        comments:values.has('comments'),follows:values.has('follows'),
+        comments:values.has('comments'),follows:values.has('follows'),mentions:values.has('mentions'),stories:values.has('stories'),suggestions:values.has('suggestions'),
         updated_at:new Date().toISOString()
       };
       const {error}=await db.from('push_preferences').upsert(prefs,{onConflict:'user_id'});
@@ -1781,7 +1838,8 @@ async function initialize() {
   if(!ready||!db){renderSetup();return;}
   setAppHtml(`<main class="loading-screen"><div class="logo-mark">v.</div><h2>Opening Vibra…</h2><p>Checking your account.</p></main>`);
   const params=new URLSearchParams(location.search);
-  const oauthError=params.get('error_description')||params.get('error');
+  const fragment=new URLSearchParams(location.hash.slice(1));
+  const oauthError=params.get('error_description')||params.get('error')||fragment.get('error_description')||fragment.get('error');
   let sessionReported=false;
   // INITIAL_SESSION is emitted by Supabase once its storage/OAuth restore completes.
   // Do not call getSession() followed by getUser(): both may wait for a token
@@ -1810,7 +1868,7 @@ async function initialize() {
       if(event==='SIGNED_OUT'){
         if(S.channel){void db.removeChannel(S.channel);S.channel=null;}
         if(S.chatChannel){void db.removeChannel(S.chatChannel);S.chatChannel=null;}
-        S.user=null;S.me=null;S.bootError=null;render();return;
+        S.screenToken++;S.user=null;S.me=null;S.bootError=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.messages=[];S.conversations=[];S.activeChat=null;S.modal=null;S.signed.clear();S.people.clear();S.posts.clear();S.following.clear();S.blocked.clear();S.saved.clear();S.chatSummaries.clear();S.storyStats.clear();S.pushRegistered=false;render();return;
       }
       if(session?.user&&(!S.user||S.user.id!==session.user.id)) {
         void bootstrapUser(session.user).catch(err=>{onError(err);S.bootError=friendlyAuthError(err);renderProfileLoading();});
