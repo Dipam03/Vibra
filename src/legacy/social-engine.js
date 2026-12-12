@@ -3,11 +3,14 @@
    UI frame is now rendered by React rather than replacing #app.innerHTML.
 */
 import { createClient } from '@supabase/supabase-js';
+import { Capacitor } from '@capacitor/core';
 import {authRedirectUrl,normalizePublicConfig,profileUsernameCandidates,friendlyAuthError} from '../lib/auth-utils.js';
 const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-public-supabase')||'null');}catch{return null;}})();
 const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || window.VIBRA_CONFIG || {};
 const ready = !!normalizePublicConfig(config);
 const AUTH_REDIRECT=authRedirectUrl(location.origin);
+const IS_NATIVE_ANDROID=Capacitor.isNativePlatform();
+const NATIVE_OAUTH_REDIRECT='vibra://auth';
 // Email confirmations, password-reset emails, and OAuth callbacks always return
 // to the one stable production origin, regardless of preview/GitHub Pages host.
 // This exact URL must also be allowed by Supabase Auth -> URL Configuration.
@@ -16,7 +19,7 @@ const EMAIL_CONFIRM_REDIRECT='https://vibra-tawny.vercel.app/';
 
 const sdkLoadError = null;
 const db = ready ? createClient(config.supabaseUrl, config.supabasePublishableKey, {
-  auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: true }
+  auth: { autoRefreshToken: true, persistSession: true, detectSessionInUrl: !IS_NATIVE_ANDROID, flowType:IS_NATIVE_ANDROID?'pkce':'implicit' }
 }) : null;
 const app = document.getElementById('app');
 const S = {
@@ -1417,7 +1420,23 @@ document.addEventListener('click', async e=>{
         const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:EMAIL_CONFIRM_REDIRECT});if(error)throw error;
         toast('Password reset link sent, if the account exists');break;
       }
-      case 'google-auth': {const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:EMAIL_CONFIRM_REDIRECT}});if(error)throw error;break;}
+      case 'google-auth': {
+        if (IS_NATIVE_ANDROID) {
+          // Google blocks OAuth in embedded Android WebViews: use Chrome Custom Tab.
+          const {data,error}=await db.auth.signInWithOAuth({
+            provider:'google',
+            options:{redirectTo:NATIVE_OAUTH_REDIRECT,skipBrowserRedirect:true}
+          });
+          if(error)throw error;
+          if(!data?.url)throw Error('Google login could not start');
+          const {Browser}=await import('@capacitor/browser');
+          await Browser.open({url:data.url});
+        } else {
+          const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:EMAIL_CONFIRM_REDIRECT}});
+          if(error)throw error;
+        }
+        break;
+      }
       case 'nav':await navigate(btn.dataset.view||'home');break;
       case 'open-reel':await openReelFromPost(id);break;
       case 'reel-tag':await showReelsForHashtag(btn.dataset.tag||'');break;
@@ -1622,6 +1641,28 @@ window.addEventListener('popstate',()=>{
     });
   });
 });
+
+// Android-only PKCE callback, delivered by the native appUrlOpen plugin.
+if (IS_NATIVE_ANDROID) {
+  let handledCode = '';
+  window.__VIBRA_HANDLE_NATIVE_AUTH__=async (url)=>{
+    const target=new URL(url);
+    if(target.protocol!=='vibra:'||target.hostname!=='auth')return;
+    const reason=target.searchParams.get('error_description')||target.searchParams.get('error');
+    if(reason){onError(Error(reason));return;}
+    const code=target.searchParams.get('code');
+    if(!code||handledCode===code)return;
+    handledCode=code;
+    // Exchanges with the PKCE verifier stored in the application's WebView.
+    const {data,error}=await db.auth.exchangeCodeForSession(code);
+    if(error){handledCode='';onError(error);return;}
+    if(data?.user)await bootstrapUser(data.user);
+    window.__VIBRA_PENDING_AUTH_URL__=null;
+  };
+  if(window.__VIBRA_PENDING_AUTH_URL__){
+    void window.__VIBRA_HANDLE_NATIVE_AUTH__(window.__VIBRA_PENDING_AUTH_URL__).catch(onError);
+  }
+}
 
 // ────────── App initialization ──────────
 async function initialize() {
