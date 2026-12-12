@@ -1,0 +1,80 @@
+name: Build Vibra Android APK
+on:
+  push:
+    branches: [android-app]
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - 'package.json'
+      - 'vite.config.js'
+      - 'capacitor.config.json'
+      - 'scripts/**'
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: vibra-android-debug
+  cancel-in-progress: true
+jobs:
+  android-apk:
+    name: Build installable Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout Android application source
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install React and Capacitor dependencies
+        run: npm install --no-audit --no-fund
+      - name: Verify preserved Vibra social feature source
+        run: npm run check
+      - name: Build bundled Android web assets
+        run: npm run android:build
+      - name: Generate Capacitor Android Studio project
+        run: npx cap add android
+      - name: Prepare Android icon and verified OAuth intent filter
+        run: python3 scripts/prepare-native-android.py
+      - name: Sync built React assets into native project
+        run: npx cap sync android
+      - name: Compile and debug-sign APK
+        working-directory: android
+        run: bash ./gradlew assembleDebug --no-daemon
+      - name: Package APK and complete Android Studio sources
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v4.3-debug.apk
+          zip -q -r Vibra-Android-Studio-Project.zip android src public scripts capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
+            -x 'android/.gradle/*' 'android/**/build/*' 'android/build/*'
+          test -s Vibra-Android-v4.3-debug.apk
+          test -s Vibra-Android-Studio-Project.zip
+          sha256sum Vibra-Android-v4.3-debug.apk
+      - name: Upload installable APK and Android Studio project
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vibra-Android-v4.3-Beta
+          path: |
+            Vibra-Android-v4.3-debug.apk
+            Vibra-Android-Studio-Project.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish public beta APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-v4.3-beta >/dev/null 2>&1 || \
+            gh release create android-v4.3-beta --target "$GITHUB_SHA" \
+              --title "Vibra Android v4.3 Beta (debug APK)" --prerelease \
+              --notes "Capacitor Android test build of Vibra React. Not Play Store signed. Backend: Vibra Social Supabase. Email confirmation and Google OAuth require approved Supabase redirects. Do not use for production distribution."
+          gh release upload android-v4.3-beta \
+            Vibra-Android-v4.3-debug.apk Vibra-Android-Studio-Project.zip --clobber
