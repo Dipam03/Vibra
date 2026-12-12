@@ -10,6 +10,9 @@ if not manifest.exists():
     raise SystemExit('Run npx cap add android first')
 
 xml = manifest.read_text(encoding='utf-8')
+if 'android.permission.POST_NOTIFICATIONS' not in xml:
+    xml = xml.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application', 1)
+    manifest.write_text(xml, encoding='utf-8')
 if 'android:scheme="vibra"' not in xml:
     intent = '''
             <!-- PKCE OAuth callback. Add vibra://auth to Supabase Redirect URLs. -->

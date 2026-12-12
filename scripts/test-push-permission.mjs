@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { createPushPermissionFlow } from '../src/native/pushPermission.js';
+const memory=new Map();
+const storage={getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)};
+let state='prompt',calls=0;
+const flow=createPushPermissionFlow({check:async()=>({receive:state}),request:async()=>{calls++;state='granted';return {receive:state}},storage});
+assert.equal((await flow({autoPrompt:true})).receive,'granted');
+await flow({autoPrompt:true});assert.equal(calls,1);
+state='prompt';await flow({autoPrompt:true});assert.equal(calls,1,'Do not automatically ask again');
+await flow({askPermission:true});assert.equal(calls,2,'Explicit settings request works');
+const rejected=createPushPermissionFlow({check:async()=>({receive:'denied'}),request:async()=>{throw Error('Denied permission must not be requested automatically')},storage:null});
+assert.equal((await rejected({autoPrompt:true})).receive,'denied');
+console.log('Android automatic permission regression tests passed.');
