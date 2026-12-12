@@ -48,6 +48,31 @@ async function firebaseAccessToken(service: Record<string,string>) {
   if(!res.ok||typeof data.access_token!=="string")throw Error("Firebase OAuth token unavailable: "+res.status);
   return data.access_token as string;
 }
+
+const encoder=new TextEncoder();
+async function deviceHash(token:string){
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(token))),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function replySignature(secret:string,content:string){
+  const key=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  return base64url(new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode("vibra-direct-reply-v1:"+content))));
+}
+async function issueReplyTicket(secret:string,notification:string,token:string){
+  const content=base64url(encoder.encode(JSON.stringify({n:notification,d:await deviceHash(token),exp:Math.floor(Date.now()/1000)+86400})));
+  return content+"."+await replySignature(secret,content);
+}
+async function verifyReplyTicket(secret:string,ticket:string){
+  if(ticket.length>800)return null;
+  const parts=ticket.split(".");
+  if(parts.length!==2||!await sameSecret(parts[1],await replySignature(secret,parts[0])))return null;
+  try{
+    const decoded=parts[0].replace(/-/g,"+").replace(/_/g,"/");
+    const c=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(decoded),ch=>ch.charCodeAt(0))));
+    if(!/^[a-f0-9-]{36}$/i.test(c.n)||!/^[a-f0-9]{64}$/.test(c.d)||!Number.isInteger(c.exp)||c.exp<Math.floor(Date.now()/1000))return null;
+    return c as {n:string;d:string;exp:number};
+  }catch{return null;}
+}
+
 function notificationText(kind:string) {
   switch(kind) {
     case "message":return ["New message","Someone sent you a message on Vibra."];
@@ -110,6 +135,20 @@ Deno.serve(async (request:Request)=>{
       return json(503,{error:"Server dispatcher key not available"});
     secret=data;
   }
+  if(request.headers.get("x-vibra-action")==="direct-reply"){
+    // The ticket is scoped to one notification and one active device, not an account login token.
+    try{
+      const raw=await request.text();
+      if(raw.length>20000)return json(413,{error:"Reply too large"});
+      const payload=JSON.parse(raw);
+      if(typeof payload.ticket!=="string"||typeof payload.body!=="string"||!payload.body.trim()||Array.from(payload.body).length>4000)return json(400,{error:"Invalid reply"});
+      const claim=await verifyReplyTicket(secret,payload.ticket);
+      if(!claim)return json(401,{error:"Reply expired or invalid"});
+      const {error}=await supabase.rpc("vibra_direct_reply",{p_notification:claim.n,p_device_hash:claim.d,p_body:payload.body});
+      if(error)return json(409,{error:"Reply unavailable; open Vibra to continue"});
+      return json(200,{ok:true});
+    }catch{return json(400,{error:"Invalid reply"});}
+  }
   if(!await sameSecret(request.headers.get("x-vibra-push-secret")||"",secret))
     return json(401,{error:"Unauthorized"});
   let account:Record<string,string>;
@@ -139,7 +178,7 @@ Deno.serve(async (request:Request)=>{
       const [{data:n,error:nError},{data:p},{data:devices,error:devError}]=await Promise.all([
         supabase.from("notifications").select("id,user_id,actor_id,target_id,kind,message_id").eq("id",row.notification_id).eq("user_id",row.user_id).maybeSingle(),
         supabase.from("push_preferences").select("enabled,messages,likes,comments,follows,mentions,stories,suggestions").eq("user_id",row.user_id).maybeSingle(),
-        supabase.from("push_devices").select("token").eq("user_id",row.user_id).eq("platform","android").limit(15)
+        supabase.from("push_devices").select("token,direct_reply").eq("user_id",row.user_id).eq("platform","android").limit(15)
       ]);
       if(nError||devError)throw Error("Notification lookup failed");
       const prefKind=(["follow","follow_request","follow_accept"].includes(row.kind))?"follows":
@@ -173,20 +212,22 @@ Deno.serve(async (request:Request)=>{
       }
       let transient=false;
       for(const device of devices){
+        const data:Record<string,string>={
+          notification_id:String(n.id),kind:String(n.kind),
+          target_id:String(n.target_id||""),actor_id:String(n.actor_id||"")
+        };
+        const direct=n.kind==="message"&&Boolean(n.message_id)&&device.direct_reply===true;
+        // FCM data-only delivery allows the native service to construct a RemoteInput action.
+        // Other notifications and previous APKs keep the previous notification payload.
+        if(direct){
+          data.title=title;data.body=body;
+          data.reply_ticket=await issueReplyTicket(secret,String(n.id),device.token);
+        }
+        const message=direct?{token:device.token,data,android:{priority:"high",ttl:"86400s"}}:
+          {token:device.token,notification:{title,body},data,android:{priority:"high",notification:{channel_id:row.kind==="message"?"vibra_messages":"vibra_activity"}}};
         const res=await fetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(account.project_id)+"/messages:send",{
-          method:"POST",
-          headers:{"authorization":"Bearer "+accessToken,"content-type":"application/json"},
-          body:JSON.stringify({message:{
-            token:device.token,
-            notification:{title,body},
-            data:{
-              notification_id:String(n.id),
-              kind:String(n.kind),
-              target_id:String(n.target_id||""),
-              actor_id:String(n.actor_id||"")
-            },
-            android:{priority:"high",notification:{channel_id:row.kind==="message"?"vibra_messages":"vibra_activity"}}
-          }})
+          method:"POST",headers:{"authorization":"Bearer "+accessToken,"content-type":"application/json"},
+          body:JSON.stringify({message})
         });
         if(res.ok){sent++;continue;}
         const payload=await res.text();
