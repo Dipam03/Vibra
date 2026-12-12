@@ -1,77 +1,41 @@
-# Vibra Android v4.4 FCM — current setup status
+# Vibra Android v4.4 — Firebase Cloud Messaging Setup
 
-## Already configured (12 Dec 2026)
+## Already configured
 
-- Firebase Android client project `vibra-e27e4`, package `com.dipam03.vibra`.
-- The uploaded Android `google-services.json` has been matched against the exact package and committed to `firebase/google-services.json`. This is **public Android client configuration**. Do not confuse it with a **private service-account key**.
-- Android Actions builds now copy that config to `android/app/google-services.json` and enable FCM token registration.
-- Supabase project `azkkitaakozolkwwjyqn`: push_devices, push_preferences, push_dispatch_queue, notification enqueue trigger, and Edge Function `vibra-push-dispatch` (active).
-- Supabase `pg_cron` and `pg_net` extensions enabled.
-- A strong random dispatcher secret exists in Supabase Vault as `vibra_push_dispatch_secret`. **The value is not stored in Git or this document.**
+- Firebase Android client: `vibra-e27e4`, package `com.dipam03.vibra`; public `firebase/google-services.json` embedded in Android debug builds.
+- Supabase project: `azkkitaakozolkwwjyqn`.
+- RLS: `public.push_devices`, `public.push_preferences`; private `public.push_dispatch_queue`.
+- Edge Function: `vibra-push-dispatch` deployed.
+- Server auth: `vibra_push_dispatch_secret` generated in encrypted Vault; only `service_role` can invoke `vibra_push_read_dispatch_secret()`.
+- `pg_net` and `pg_cron` installed; `vibra-fcm-dispatch-v44` scheduled every minute, but sends a request only when pending queue items exist.
+- Latest Android APK: [Vibra Android v4.4](https://github.com/Dipam03/Vibra/releases/download/android-v4.4-beta/Vibra-Android-v4.4-debug.apk).
 
-## The owner must now set two Supabase Edge Function secrets
+## Exactly ONE remaining setup action
 
-Open https://supabase.com/dashboard/project/azkkitaakozolkwwjyqn/functions/secrets
+Because the Firebase Admin SDK *private key* is sensitive, **never** paste it into a public repo, APK source, issue, or chat. A service-account key that has been shared in a chat should be replaced.
 
-1. **Key**: `FIREBASE_SERVICE_ACCOUNT_JSON` — **Value**: the complete raw JSON content of the **private Firebase service-account** file for `vibra-e27e4`. The file is generated in Firebase Console > Project Settings > Service accounts > Generate new private key. It has `private_key`, `client_email`, and `project_id`. This is NOT `google-services.json`. Never upload it to GitHub, APK, or chats.
-2. **Key**: `PUSH_DISPATCH_SECRET` — **Value**: the existing Supabase Vault secret. Open the Supabase SQL Editor in your own trusted browser and run:
-   ```sql
-   select decrypted_secret
-   from vault.decrypted_secrets
-   where name = 'vibra_push_dispatch_secret'
-   limit 1;
-   ```
-   Copy the returned value directly into the Edge Function secret, then close the SQL results. Do not post it in chat or Git.
+1. In Google Cloud/Firebase, create a **fresh service account JSON key** for the service account that can send FCM messages, and delete the earlier shared key.
+2. Open Supabase Dashboard → [Edge Function Secrets](https://supabase.com/dashboard/project/azkkitaakozolkwwjyqn/functions/secrets).
+3. Click **Add new secret**.
+   - **Key:** `FIREBASE_SERVICE_ACCOUNT_JSON`
+   - **Value:** the **entire JSON** from the newly generated Firebase service-account key, *not* `google-services.json`. Paste it privately in the Dashboard and save.
+4. Do NOT set `PUSH_DISPATCH_SECRET` or `SUPABASE_SERVICE_ROLE_KEY` manually. This project already stores the dispatcher secret in Vault and reads server credentials through Supabase's injected secrets.
 
-Save both secrets. Supabase Edge Functions receive new environment secrets without redeployment.
+Production Edge Function secrets become available immediately without redeploy. The scheduler is already active. It only invokes the dispatcher when there are pending notifications, so no manual cron setup is necessary.
 
-**Supabase automatically injects the server-only admin API key into Edge Functions.** Do not manually add or expose `SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SECRET_KEYS` in public apps.
+## Verification
 
-## Turn on the cron dispatcher AFTER both secrets are saved
+1. Install the latest v4.4 APK on an Android phone with Google Play services.
+2. Login, open Settings → Android Notifications → enable notifications and Save preferences.
+3. Generate a DM or follow notification from another account.
+4. Verify on the recipient device with the Vibra app in foreground, background, and terminated states.
+5. Check Supabase Edge Functions → `vibra-push-dispatch` → Logs for Firebase authentication/delivery failures. Note that sender delivery does not guarantee device display.
 
-I can schedule the job through the connected Supabase app when the user confirms the two secrets have been saved. Alternatively run this SQL once in Supabase SQL Editor:
+The Android debug APK is not Play Store signed. Before public release, validate device notification permission on Android 13+, token registration/cleanup on logout, all deep-link targets, and create release-signed AAB/APK.
 
-```sql
-select cron.schedule(
-  'vibra-fcm-dispatch-v44', '* * * * *',
-  $vibra_cron$
-  select net.http_post(
-    url := 'https://azkkitaakozolkwwjyqn.supabase.co/functions/v1/vibra-push-dispatch',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'x-vibra-push-secret', (
-        select decrypted_secret
-        from vault.decrypted_secrets
-        where name = 'vibra_push_dispatch_secret'
-        limit 1
-      )
-    ),
-    body := '{}'::jsonb
-  );
-  $vibra_cron$
-);
-```
+## Security
 
-This invokes the secured server-only sender roughly once per minute. It uses the private Firebase service account from the Edge secret to obtain a Google OAuth token and deliver FCM via HTTP v1. Notifications are queued from the existing database triggers.
-
-To inspect the job:
-
-```sql
-select jobid, jobname, schedule, active from cron.job where jobname='vibra-fcm-dispatch-v44';
-```
-
-To disable push delivery:
-
-```sql
-select cron.unschedule('vibra-fcm-dispatch-v44');
-```
-
-## Test on a real Android phone
-
-Download the newest APK from https://github.com/Dipam03/Vibra/releases/tag/android-v4.4-beta . Sign in and go to Profile > Settings > Android notifications > Enable on phone. Android 13+ asks for notification permission.
-
-Test receiving a message while the app is backgrounded or closed. Try a like, comment and follow. Tap the alert and verify the destination, then disable a category and verify it stops. Check the Edge Function's logs and the Supabase `push_dispatch_queue` records if delivery fails. A debug APK is not Play-Store-signed and must be tested before public release.
-
-## Separate Auth configuration
-
-Email verification redirect in Supabase Auth > URL Configuration must be `https://vibra-tawny.vercel.app/`, not localhost. Native Google OAuth requires `vibra://auth` as an allowed redirect and an enabled Google provider.
+- Never put `FIREBASE_SERVICE_ACCOUNT_JSON` in Vercel's Vite environment, GitHub commits, browser source, or public file uploads.
+- `firebase/google-services.json` is **client** configuration and is not a Firebase Admin service account.
+- The scheduled job reads only the random dispatch secret from encrypted Vault; the Edge Function reads the service account from its secret environment.
+- If the generated key was shared elsewhere, revoke it in Google Cloud IAM and create a new one directly in the secret settings.
