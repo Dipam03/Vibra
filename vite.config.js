@@ -26,5 +26,6 @@ export default defineConfig({
     }
   }],
   base,
+  define: { __VIBRA_FCM_CONFIGURED__: JSON.stringify(process.env.VIBRA_FCM_CONFIGURED==='1') },
   build:{outDir:'dist',emptyOutDir:true}
 });
