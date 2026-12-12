@@ -52,5 +52,5 @@ jobs:
             echo "Live site already matches this build."
             exit 0
           fi
-          git commit -m "Deploy Vibra React v4.2 with new Supabase database"
+          git commit -m "Deploy Vibra React v4.5 stability update"
           git push origin HEAD:main
