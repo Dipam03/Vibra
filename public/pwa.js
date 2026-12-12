@@ -5,7 +5,7 @@
   const BASE = new URL('./', SCRIPT);
   const BASE_PATH = BASE.pathname;
   // Native Android build, not a PWA/shortcut. GitHub Releases serves the installable APK.
-  const APK_URL = 'https://github.com/Dipam03/Vibra/releases/download/android-v4.4-beta/Vibra-Android-v4.4-debug.apk';
+  const APK_URL = 'https://github.com/Dipam03/Vibra/releases/download/android-v4.5-beta/Vibra-Android-v4.5-debug.apk';
   const URLS = {
     home: BASE.href,
     manifest: new URL('manifest.json?v=4.0', BASE).href,
