@@ -26,6 +26,10 @@ export default defineConfig({
     }
   }],
   base,
-  define: { __VIBRA_FCM_CONFIGURED__: JSON.stringify(process.env.VIBRA_FCM_CONFIGURED==='1') },
+  define: {
+    __VIBRA_FCM_CONFIGURED__: JSON.stringify(process.env.VIBRA_FCM_CONFIGURED==='1'),
+    // Compile-time guarantee: hide web-only install actions in every Android APK.
+    __VIBRA_ANDROID_BUILD__: JSON.stringify(onAndroid)
+  },
   build:{outDir:'dist',emptyOutDir:true}
 });
