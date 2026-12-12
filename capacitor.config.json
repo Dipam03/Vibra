@@ -1,0 +1,12 @@
+{
+  "appId": "com.dipam03.vibra",
+  "appName": "Vibra",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#101014",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
