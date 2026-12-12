@@ -1,6 +1,7 @@
 // Vibra Android v4.4: FCM HTTP v1 dispatcher.
 // Server-only. No Google private key or Supabase service-role key is embedded in the APK.
-// Required Edge Function secrets: FIREBASE_SERVICE_ACCOUNT_JSON, PUSH_DISPATCH_SECRET.
+// Required Edge Function secret: FIREBASE_SERVICE_ACCOUNT_JSON.
+// Dispatch authentication secret is stored encrypted in Supabase Vault, accessible via a service_role-only RPC.
 // Supabase injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY automatically.
 import { createClient } from "npm:@supabase/supabase-js@2.95.0";
 
@@ -62,7 +63,7 @@ type Queue = { notification_id:string; user_id:string; kind:string; attempts:num
 
 Deno.serve(async (request:Request)=>{
   if(request.method!=="POST")return json(405,{error:"Method not allowed"});
-  const secret=Deno.env.get("PUSH_DISPATCH_SECRET")||"";
+  let secret=Deno.env.get("PUSH_DISPATCH_SECRET")||"";
   const firebaseSecret=Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON")||"";
   const supabaseUrl=Deno.env.get("SUPABASE_URL")||"";
   let serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||"";
@@ -72,11 +73,17 @@ Deno.serve(async (request:Request)=>{
     try { serviceKey=JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}").default||""; }
     catch { serviceKey=""; }
   }
-  if(!secret||!firebaseSecret||!supabaseUrl||!serviceKey)
+  if(!firebaseSecret||!supabaseUrl||!serviceKey)
     return json(503,{error:"FCM not configured; no notifications dispatched"});
+  const supabase=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
+  if(!secret){
+    const {data,error}=await supabase.rpc("vibra_push_read_dispatch_secret");
+    if(error || typeof data!=="string" || !data)
+      return json(503,{error:"Server dispatcher key not available"});
+    secret=data;
+  }
   if(!await sameSecret(request.headers.get("x-vibra-push-secret")||"",secret))
     return json(401,{error:"Unauthorized"});
-  const supabase=createClient(supabaseUrl,serviceKey,{auth:{autoRefreshToken:false,persistSession:false}});
   let account:Record<string,string>;
   try {account=JSON.parse(firebaseSecret);if(!account.project_id)throw Error("Missing project ID");}
   catch{return json(503,{error:"Firebase service account JSON not available"})}
