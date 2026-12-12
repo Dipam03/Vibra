@@ -28,7 +28,27 @@ if 'android:scheme="vibra"' not in xml:
     xml = xml.replace('</activity>', intent + '        </activity>', 1)
     manifest.write_text(xml, encoding='utf-8')
 
+# Replace only the Capacitor message service; inherited token callbacks remain intact.
+if 'xmlns:tools=' not in xml:
+    xml = xml.replace('<manifest', '<manifest xmlns:tools="http://schemas.android.com/tools"', 1)
+if 'VibraMessagingService' not in xml:
+    services = '''
+        <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />
+        <service android:name=".VibraMessagingService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
+        <receiver android:name=".VibraReplyReceiver" android:exported="false" />
+'''
+    xml = xml.replace('</application>', services + '    </application>', 1)
+    manifest.write_text(xml, encoding='utf-8')
+native_src=root/'native-android'
+java_dir=android/'java'/'com'/'dipam03'/'vibra'
+java_dir.mkdir(parents=True,exist_ok=True)
+for filename in ['VibraMessagingService.java','VibraReplyReceiver.java']:
+    copy2(native_src/filename,java_dir/filename)
 res=android / 'res'
+(res/'drawable').mkdir(parents=True,exist_ok=True)
+copy2(native_src/'vibra_notification_icon.xml',res/'drawable'/'vibra_notification_icon.xml')
 icon = root / 'public' / 'icon-192.png'
 maskable = root / 'public' / 'icon-maskable-512.png'
 if not icon.exists() or not maskable.exists():

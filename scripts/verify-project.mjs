@@ -37,7 +37,7 @@ assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/
 assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
 assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
 assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
-assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.7-debug.apk'),'Website install should download actual APK');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.8-debug.apk'),'Website install should download actual APK');
 
 const push=readFileSync('src/native/pushNotifications.js','utf8');
 const app=readFileSync('src/App.jsx','utf8');
@@ -48,3 +48,8 @@ assert.ok(!js.includes('Enable on phone')&&!js.includes('enable-native-push')&&!
 assert.ok(push.includes('createPushPermissionFlow'),'Shared permission flow must be used');
 assert.ok(readFileSync('scripts/prepare-native-android.py','utf8').includes('android.permission.POST_NOTIFICATIONS'),'Missing Android notification permission');
 await import('./test-push-permission.mjs');
+
+assert.ok(js.includes('direct_reply:true'),'Native reply capability must be registered');
+assert.ok(readFileSync('native-android/VibraMessagingService.java','utf8').includes('RemoteInput'),'Native reply action missing');
+assert.ok(readFileSync('native-android/VibraReplyReceiver.java','utf8').includes('x-vibra-action'),'Reply transport missing');
+assert.ok(js.includes('dmDayDivider')&&readFileSync('src/messages.css','utf8').includes('dm-thread-meta'),'Premium inbox UI missing');

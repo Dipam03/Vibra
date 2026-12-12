@@ -1,13 +1,16 @@
 import { Capacitor } from '@capacitor/core';
 import { App as NativeApp } from '@capacitor/app';
-import { initNativePush } from './pushNotifications.js';
+import { initNativePush, dispatchTap } from './pushNotifications.js';
 
 if (Capacitor.isNativePlatform()) {
   void initNativePush().catch(error=>console.warn('Android notifications unavailable:',error));
   // Keep OAuth callbacks if Android opens a new Activity while the React
   // feature controller is still importing.
   const deliver = (url) => {
-    if (typeof url !== 'string' || !url.startsWith('vibra://auth')) return;
+    if(typeof url!=='string')return;
+    const dm=url.match(/^vibra:\/\/notification\/([0-9a-f-]{36})$/i);
+    if(dm){dispatchTap({notification_id:dm[1]});return;}
+    if(!url.startsWith('vibra://auth'))return;
     const handler = window.__VIBRA_HANDLE_NATIVE_AUTH__;
     if (typeof handler === 'function') {
       void Promise.resolve(handler(url)).catch(error=>{
@@ -31,6 +34,8 @@ if (Capacitor.isNativePlatform()) {
       const close=document.querySelector('[data-action="close-modal"], [data-action="close-story"]');
       if (close) { close.click(); return; }
     }
+    const backChat=document.querySelector('.view-messages [data-action="close-chat"]');
+    if(backChat){backChat.click();return;}
     const shell=document.querySelector('.app-shell');
     if (!shell) { void NativeApp.exitApp(); return; }
     if (!shell.classList.contains('view-home')) {

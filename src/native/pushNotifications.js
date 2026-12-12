@@ -16,7 +16,7 @@ const taps=new Set();
 function alertApp(message){
   window.dispatchEvent(new CustomEvent('vibra:push-status',{detail:{message}}));
 }
-function dispatchTap(data){
+export function dispatchTap(data){
   if(!data || typeof data!=='object')return;
   const id=String(data.notification_id||'');
   if(!/^[0-9a-f-]{36}$/i.test(id))return;
