@@ -37,11 +37,14 @@ assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/
 assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
 assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
 assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
-assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v5.0-debug.apk'),'Website install should download actual APK');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v5.1-debug.apk'),'Website install should download actual APK');
 
 assert.ok(js.includes('dm-message-info')&&js.includes('vibra_delete_message')&&js.includes('dmTick'),'Message info/delete/receipts missing');
-assert.ok(js.includes('vibra_is_reach_admin')&&js.includes('vibra_ranked_posts')&&js.includes('vibra_admin_set_reach'),'Admin recommendations missing');
+assert.ok(js.includes('vibra_staff_role')&&js.includes('vibra_ranked_posts')&&js.includes('vibra_admin_set_reach'),'Admin recommendations missing');
 
 assert.ok(js.includes('IS_NATIVE_ANDROID||!S.reachAdmin') && js.includes('!IS_NATIVE_ANDROID&&S.reachAdmin'),'Native admin must remain inaccessible');
 assert.ok(js.includes('vibra_ranked_posts_v2') && js.includes('createSignedUrls') && js.includes('vibra_post_card_stats'));
 await import('./test-fast-cache.mjs');
+
+for(const name of ['vibra_report','vibra_review_case','vibra_support_open','vibra_staff_set','vibra_ads_google','reel-comment-sheet']) assert.ok(js.includes(name),`Missing ${name}`);
+assert.ok(readFileSync('src/legacy/moderation.css','utf8').includes('reel-comment-backdrop'));
