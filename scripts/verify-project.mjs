@@ -37,4 +37,7 @@ assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/
 assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
 assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
 assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
-assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.8-debug.apk'),'Website install should download actual APK');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.9-debug.apk'),'Website install should download actual APK');
+
+assert.ok(js.includes('dm-message-info')&&js.includes('vibra_delete_message')&&js.includes('dmTick'),'Message info/delete/receipts missing');
+assert.ok(js.includes('vibra_is_reach_admin')&&js.includes('vibra_ranked_posts')&&js.includes('vibra_admin_set_reach'),'Admin recommendations missing');

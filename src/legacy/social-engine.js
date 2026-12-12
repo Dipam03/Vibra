@@ -24,10 +24,10 @@ const db = ready ? createClient(config.supabaseUrl, config.supabasePublishableKe
 }) : null;
 const app = document.getElementById('app');
 const S = {
-  user: null, me: null, bootError:null, authBusy:false, authMode:'login', view: 'home', viewUser: null, feedMode: 'all', profileTab: 'posts',
+  user: null, me: null, reachAdmin:false, adminAccounts:[], adminQuery:'', reachRecorded:new Set(), bootError:null, authBusy:false, authMode:'login', view: 'home', viewUser: null, feedMode: 'all', profileTab: 'posts',
   feed: [], explore: [], reels: [], stories: [], suggestions: [], following: new Map(),
   people: new Map(), posts: new Map(), saved: new Set(), notifications: [], blocked: new Set(),
-  conversations: [], activeChat: null, messages: [], searchResults: [], searchPosts: [],
+  conversations: [], activeChat: null, selectedMessage:null, messages: [], searchResults: [], searchPosts: [],
   searchText: '', modal: null, previewFiles: [], uploadType: 'post', busy: false,
   light: (()=>{try{return localStorage.getItem('vibra-theme')==='light';}catch{return false;}})(),
   signed: new Map(), feedToken: 0, screenToken: 0, channel: null, chatChannel: null,
@@ -180,7 +180,7 @@ function reelRelevance(post,anchor){
   const sameCreator=anchor&&post.user_id===anchor.user_id?2:0;
   const likes=post.liked?2:0, saved=S.saved.has(post.id)?3:0;
   const ageDays=Math.max(0,(Date.now()-new Date(post.created_at).getTime())/86400000);
-  return similar*7+interest+following+sameCreator+likes+saved+2/(1+ageDays/7);
+  return similar*7+interest+following+sameCreator+likes+saved+2/(1+ageDays/7)+Math.min(5,Math.log1p(post.likeCount||0))+Math.min(4,Math.log1p(post.commentCount||0))+(post.reach_priority?5:0);
 }
 function orderRecommendedReels(posts,anchorId){
   const anchor=posts.find(p=>p.id===anchorId)||S.posts.get(anchorId);
@@ -254,6 +254,7 @@ async function loadReelViewCounts(ids){
 }
 async function recordReelView(id){
   const viewer=uid(),post=S.posts.get(id);
+  if(!document.hidden)void recordReachImpression(id);
   if(!db||!viewer||!post?.is_reel||post.user_id===viewer||S.reelViewRecorded.has(id))return;
   S.reelViewRecorded.add(id);
   try{
@@ -478,6 +479,20 @@ function sharedMessage(postId){
 function dmClock(value){return new Date(value).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'});}
 function dmSameGroup(current,previous){return Boolean(previous&&previous.sender_id===current.sender_id&&new Date(current.created_at).toDateString()===new Date(previous.created_at).toDateString()&&new Date(current.created_at)-new Date(previous.created_at)<120000);}
 function dmDayDivider(m,index){const d=new Date(m.created_at),prev=S.messages[index-1];if(prev&&new Date(prev.created_at).toDateString()===d.toDateString())return '';const today=new Date(),yesterday=new Date();yesterday.setDate(today.getDate()-1);const label=d.toDateString()===today.toDateString()?'Today':d.toDateString()===yesterday.toDateString()?'Yesterday':d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});return `<div class="dm-day-divider"><span>${h(label)}</span></div>`;}
+
+function dmStatus(m){return m.read_at?'seen':m.delivered_at?'delivered':'sent';}
+function dmTick(m){const state=dmStatus(m),double=state!=='sent';return `<span class="dm-tick ${state}" title="${state}" aria-label="${state}"><svg viewBox="0 0 22 16" width="20" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${double?'M1 8l4 4L15 2M7 10l2 2L19 2':'M3 8l4 4L17 2'}"/></svg></span>`;}
+function dmDateTime(value){return value?new Date(value).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Not yet';}
+function canDeleteEveryone(m){return Boolean(m&&m.sender_id===uid()&&(!m.read_at||Date.now()<=new Date(m.read_at).getTime()+86400000));}
+function dmSelect(id){if(S.view!=='messages'||!S.activeChat||!S.messages.some(m=>m.id===id))return;S.selectedMessage=id;refreshDmSelection();}
+function dmClearSelection(){S.selectedMessage=null;refreshDmSelection();}
+function refreshDmSelection(){const sc=document.getElementById('chat-scroll'),top=sc?.scrollTop,input=document.querySelector('.chat-compose input[name=body]'),draft=input?.value;render();const next=document.getElementById('chat-scroll'),field=document.querySelector('.chat-compose input[name=body]');if(next&&top!=null)next.scrollTop=top;if(field&&draft!=null)field.value=draft;}
+function dmActionHeader(partner){
+ const selected=S.messages.find(x=>x.id===S.selectedMessage);
+ if(!selected)return `<div class="chat-header"><button class="back-chat" aria-label="Back to messages" data-action="close-chat">${I('arrow-left',22)}</button><button class="chat-peer" data-action="profile" data-id="${a(partner?.id)}">${avatar(partner,'md')}<span><strong>${h(name(partner))} ${badge(partner)}</strong><small>@${h(partner?.username)}</small></span></button><button class="dm-profile-action" data-action="profile" data-id="${a(partner?.id)}" aria-label="View profile" title="View profile">${I('user',21)}</button></div>`;
+ return `<div class="chat-header dm-selection-header"><button class="dm-profile-action" data-action="dm-clear-selection" aria-label="Cancel selection">${I('arrow-left',22)}</button><span class="dm-selection-count">1 selected</span><button class="dm-profile-action" data-action="dm-message-info" data-id="${a(selected.id)}" aria-label="Message info" title="Message info"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="none"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1" stroke-linecap="round"/></svg></button><button class="dm-profile-action dm-delete-action" data-action="dm-message-delete" data-id="${a(selected.id)}" aria-label="Delete message" title="Delete message"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg></button></div>`;
+}
+
 function messagesMarkup() {
   const active=S.conversations.find(c=>c.id===S.activeChat);
   const requests=S.conversations.filter(c=>c.status==='pending'&&c.recipient_id===uid());
@@ -488,7 +503,7 @@ function messagesMarkup() {
     const sum=S.chatSummaries.get(c.id),last=sum?.last,excerpt=last?(last.shared_post_id?'Shared a post/reel':last.media_type?'Sent a photo or video':last.body||'New message'):null;
     return `<button class="thread-item ${S.activeChat===c.id?'selected':''} ${sum?.unread?'has-unread':''}" data-action="open-chat" data-id="${c.id}" data-username="${a((p.username||'')+' '+name(p))}">${avatar(p,'lg')}<span class="dm-thread-copy"><strong>${h(name(p))} ${badge(p)}</strong><small class="thread-preview">${excerpt?`${last.sender_id===uid()?'You: ':''}${h(excerpt.slice(0,100))}`:c.status==='pending'?'Message request':`@${h(p.username)}`}</small></span><span class="dm-thread-meta">${last?`<time datetime="${a(last.created_at)}">${h(niceTime(last.created_at))}</time>`:'' }${sum?.unread?`<b class="dm-unread-count">${Math.min(99,sum.unread)}</b>`:''}</span></button>`;
   }).join(''):`<div class="empty-thread">${I('send',30)}<p>${S.inboxTab==='requests'?'No message requests.':'No chats yet.'}</p>${S.inboxTab==='chats'?'<button class="text-link" data-action="new-chat">Start a conversation</button>':''}</div>`}</div></div>
-    <div class="chat-panel">${active?`<div class="chat-header"><button class="back-chat" aria-label="Back to messages" data-action="close-chat">${I('arrow-left',22)}</button><button class="chat-peer" data-action="profile" data-id="${partner?.id}">${avatar(partner,'md')}<span><strong>${h(name(partner))} ${badge(partner)}</strong><small>@${h(partner?.username)}</small></span></button><button class="dm-profile-action" data-action="profile" data-id="${a(partner?.id)}" aria-label="View profile" title="View profile">${I('user',21)}</button></div>${active.status==='pending'?`<div class="request-banner">${active.recipient_id===uid()?`<p>Message request · Reply to ${h(name(partner))} to automatically accept, or use Accept/Decline.</p><div><button class="primary-btn btn-small" data-action="request-decision" data-id="${active.id}" data-status="accepted">Accept</button><button class="outline-btn btn-small" data-action="request-decision" data-id="${active.id}" data-status="declined">Decline</button></div>`:`<p>Request pending · ${h(name(partner))} has not accepted your message yet.</p>`}</div>`:''}<div class="chat-scroll" id="chat-scroll">${S.messages.length?S.messages.map((m,index)=>`${dmDayDivider(m,index)}<div class="message-row ${m.sender_id===uid()?'mine':'theirs'} ${dmSameGroup(m,S.messages[index-1])?'grouped':''}"><div class="message-bubble">${m.shared_post_id?sharedMessage(m.shared_post_id):''}${m.media_path?(m.media_type==='video'?dataVid(m.media_path,'chat-media'):dataImg(m.media_path,'Chat attachment','chat-media')):''}${m.body?`<p>${mentionHtml(m.body)}</p>`:''}<div class="dm-bubble-meta"><time datetime="${a(m.created_at)}">${h(dmClock(m.created_at))}</time>${m.sender_id===uid()&&m.read_at?`<span class="dm-seen" title="Seen">Seen</span>`:''}${m.sender_id===uid()?`<button type="button" class="dm-unsend" data-action="unsend-message" data-id="${a(m.id)}" aria-label="Unsend message">Unsend</button>`:''}</div></div></div>`).join(''):`<div class="chat-welcome">${avatar(partner,'xl')}<h3>${h(name(partner))}</h3><p>Say hello and start a conversation.</p></div>`}</div>${active.status==='accepted'||(active.status==='pending'&&(active.recipient_id===uid()||(active.created_by===uid()&&!S.messages.length)))?`<form class="chat-compose" data-form="message" data-chat-id="${a(active.id)}"><label class="chat-attach" title="Attach photo or video" aria-label="Attach photo or video">${I('image-plus',22)}<input type="file" id="chat-attachment" accept="image/*,video/mp4,video/webm,video/quicktime" hidden></label><input name="body" placeholder="Write a message…" aria-label="Write a message" autocomplete="off" maxlength="4000" /><button class="send-btn" type="submit" aria-label="Send message">${I('send',19)}</button></form><div class="attachment-caption" id="chat-file-label"></div>`:`<div class="chat-disabled">${active.recipient_id===uid()?'Reply to accept automatically.':'Waiting for request approval.'}</div>`}`:`<div class="no-chat">${I('messages-square',44)}<h2>Your messages</h2><p>Send private photos and messages to your people.</p><button class="primary-btn" data-action="new-chat">${I('send',18)} Send message</button></div>`}</div></div>`;
+    <div class="chat-panel">${active?`${dmActionHeader(partner)}${active.status==='pending'?`<div class="request-banner">${active.recipient_id===uid()?`<p>Message request · Reply to ${h(name(partner))} to automatically accept, or use Accept/Decline.</p><div><button class="primary-btn btn-small" data-action="request-decision" data-id="${active.id}" data-status="accepted">Accept</button><button class="outline-btn btn-small" data-action="request-decision" data-id="${active.id}" data-status="declined">Decline</button></div>`:`<p>Request pending · ${h(name(partner))} has not accepted your message yet.</p>`}</div>`:''}<div class="chat-scroll" id="chat-scroll">${S.messages.length?S.messages.map((m,index)=>`${dmDayDivider(m,index)}<div class="message-row ${m.sender_id===uid()?'mine':'theirs'} ${dmSameGroup(m,S.messages[index-1])?'grouped':''}"><div class="message-bubble ${S.selectedMessage===m.id?'dm-selected':''}" data-message-id="${a(m.id)}" tabindex="0" aria-label="Message; hold to select">${m.shared_post_id?sharedMessage(m.shared_post_id):''}${m.media_path?(m.media_type==='video'?dataVid(m.media_path,'chat-media'):dataImg(m.media_path,'Chat attachment','chat-media')):''}${m.body?`<p>${mentionHtml(m.body)}</p>`:''}<div class="dm-bubble-meta"><time datetime="${a(m.created_at)}">${h(dmClock(m.created_at))}</time>${m.sender_id===uid()?dmTick(m):''}</div></div></div>`).join(''):`<div class="chat-welcome">${avatar(partner,'xl')}<h3>${h(name(partner))}</h3><p>Say hello and start a conversation.</p></div>`}</div>${active.status==='accepted'||(active.status==='pending'&&(active.recipient_id===uid()||(active.created_by===uid()&&!S.messages.length)))?`<form class="chat-compose" data-form="message" data-chat-id="${a(active.id)}"><label class="chat-attach" title="Attach photo or video" aria-label="Attach photo or video">${I('image-plus',22)}<input type="file" id="chat-attachment" accept="image/*,video/mp4,video/webm,video/quicktime" hidden></label><input name="body" placeholder="Write a message…" aria-label="Write a message" autocomplete="off" maxlength="4000" /><button class="send-btn" type="submit" aria-label="Send message">${I('send',19)}</button></form><div class="attachment-caption" id="chat-file-label"></div>`:`<div class="chat-disabled">${active.recipient_id===uid()?'Reply to accept automatically.':'Waiting for request approval.'}</div>`}`:`<div class="no-chat">${I('messages-square',44)}<h2>Your messages</h2><p>Send private photos and messages to your people.</p><button class="primary-btn" data-action="new-chat">${I('send',18)} Send message</button></div>`}</div></div>`;
 }
 function showReelPlaybackState(video, blocked=false) {
   const card=video?.closest('.reel-item');
@@ -592,6 +607,13 @@ function modalMarkup() {
   if(!S.modal) return '';
   const m=S.modal;
   const close=`<button class="modal-close" data-action="close-modal" aria-label="Close">${I('x',22)}</button>`;
+  if(m.type==='dm-info'||m.type==='dm-delete'){
+    const msg=S.messages.find(x=>x.id===m.messageId);
+    if(!msg)return '';
+    if(m.type==='dm-info')return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog dm-info-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Message info</h2>${close}</div><div class="dm-info-preview">${h(msg.body|| (msg.shared_post_id?'Shared post or reel':'Media attachment'))}</div><div class="dm-info-rows"><div><span>Sent</span><strong>${h(dmDateTime(msg.created_at))}</strong></div><div><span>Delivered</span><strong>${h(msg.delivered_at?dmDateTime(msg.delivered_at):msg.read_at?'By '+dmDateTime(msg.read_at):'Not yet')}</strong></div><div><span>Seen</span><strong>${h(dmDateTime(msg.read_at))}</strong></div></div></div></div>`;
+    return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog dm-info-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Delete message?</h2>${close}</div><div class="dm-delete-options"><button class="outline-btn" data-action="dm-delete-me" data-id="${a(msg.id)}">Delete for me</button>${msg.sender_id===uid()?`<button class="primary-btn dm-delete-everyone" data-action="dm-delete-everyone" data-id="${a(msg.id)}" ${canDeleteEveryone(msg)?'':'disabled'}>Delete for everyone</button><p>${canDeleteEveryone(msg)?'Available until 24 hours after the recipient sees this message.':'The 24-hour window after Seen has ended.'}</p>`:''}<button class="text-link" data-action="close-modal">Cancel</button></div></div></div>`;
+  }
+  if(m.type==='reach-admin'&&S.reachAdmin)return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog reach-admin-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">AUTHORIZED ADMIN</span><h2>Reach manager</h2></div>${close}</div><div class="reach-admin-intro"><strong>Real audience distribution</strong><p>Set a unique account target. Eligible public posts and reels get additional recommendation opportunities until real viewer reach reaches the target. Zero restores organic reach.</p><form data-form="reach-admin-search"><input name="query" value="${a(S.adminQuery)}" placeholder="Search username or name" maxlength="80" aria-label="Search accounts"><button type="submit" class="outline-btn">Search</button></form></div><div class="reach-admin-list">${S.adminAccounts.length?S.adminAccounts.map(p=>`<form class="reach-admin-account" data-form="reach-admin-save"><input type="hidden" name="account" value="${a(p.id)}"><div><strong>${h(p.display_name||p.username)}</strong><small>@${h(p.username)} · ${p.is_private?'Private':'Public'}</small></div><div class="reach-progress"><span>${num(Number(p.reached_accounts)||0)} / ${num(Number(p.target_accounts)||0)} accounts reached</span><span>${p.target_accounts>0&&p.reached_accounts>=p.target_accounts?'Complete':p.target_accounts>0?'Active':'Organic'}</span></div><div class="reach-meter"><span style="width:${p.target_accounts?Math.min(100,Math.round(100*p.reached_accounts/p.target_accounts)):0}%"></span></div><div class="reach-admin-controls"><label>Target accounts<input type="number" name="target" value="${Number(p.target_accounts)||0}" min="0" max="1000000" step="1" required></label><button class="primary-btn" type="submit">Save</button></div></form>`).join(''):'<p>No matching accounts.</p>'}</div></div></div>`;
   const installSettingsLink=IS_NATIVE_ANDROID ? '' : `<button class="settings-link" data-action="install-app">${I('download',21)} Install Vibra on phone ${I('chevron-right',17)}</button>`;
   if(m.type==='create') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog create-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">CREATE SOMETHING NEW</span><h2>Share a moment<span class="brand-dot">.</span></h2></div>${close}</div>
     <div class="create-types">${[['post','grid-3x3','Post'],['story','circle-play','Story'],['reel','clapperboard','Reel']].map(([key,ic,l])=>`<button data-action="upload-type" data-type="${key}" class="${S.uploadType===key?'selected':''}">${I(ic,18)} ${l}</button>`).join('')}</div>
@@ -604,9 +626,9 @@ function modalMarkup() {
   if(m.type==='settings') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog settings-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">YOUR ACCOUNT</span><h2>Settings</h2></div>${close}</div>
     <div class="settings-row"><div>${I('lock-keyhole',22)}<span><strong>Private account</strong><small>Only approved followers can see your posts</small></span></div><button class="switch ${S.me?.is_private?'checked':''}" data-action="toggle-private" role="switch" aria-checked="${!!S.me?.is_private}"><span></span></button></div>
     <div class="privacy-section"><h3>Privacy and interactions</h3><label class="privacy-control"><span><strong>Who can comment</strong><small>Applies to new comments on your posts</small></span><select data-setting="comment_privacy"><option value="everyone" ${S.me?.comment_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.comment_privacy==='followers'?'selected':''}>Followers</option><option value="off" ${S.me?.comment_privacy==='off'?'selected':''}>Off</option></select></label><label class="privacy-control"><span><strong>Who can message me</strong><small>New contacts go to Message requests</small></span><select data-setting="message_privacy"><option value="everyone" ${S.me?.message_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.message_privacy==='followers'?'selected':''}>Followers</option><option value="none" ${S.me?.message_privacy==='none'?'selected':''}>Nobody</option></select></label><label class="privacy-control"><span><strong>Who sees my stories</strong><small>Followers means approved followers only</small></span><select data-setting="story_audience"><option value="everyone" ${S.me?.story_audience==='everyone'?'selected':''}>Everyone allowed by account privacy</option><option value="followers" ${S.me?.story_audience==='followers'?'selected':''}>Followers only</option></select></label></div>
-    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Choose which Vibra activities can notify your Android phone.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'<button type="button" data-action="enable-native-push" class="outline-btn">Enable on phone</button>':'<span class="muted small">FCM setup is still required for push alerts.</span>'}</div></form>`:''}
+    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Notification permission is requested when you first open Vibra. Choose the alerts you want here.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'':'<span class="muted small">Push alerts are unavailable in this build.</span>'}</div></form>`:''}
     <div class="settings-row"><div>${I('sun-moon',22)}<span><strong>Light appearance</strong><small>Switch between light and dark</small></span></div><button class="switch ${S.light?'checked':''}" data-action="toggle-theme" role="switch" aria-checked="${!!S.light}"><span></span></button></div>
-    ${installSettingsLink}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
+    ${installSettingsLink}${S.reachAdmin?`<button class="settings-link" data-action="open-reach-admin">${I('shield-check',21)} Admin · Reach manager ${I('chevron-right',17)}</button>`:''}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
   if(m.type==='password') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Update password</h2>${close}</div><form data-form="new-password"><label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label><button type="submit" class="primary-btn btn-full">Update password</button></form></div></div>`;
   if(m.type==='blocked') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Blocked accounts</h2>${close}</div><div class="result-list">${[...S.blocked].map(id=>{const p=getProfile(id);return `<div class="result-user">${avatar(p)}<span><strong>${h(p?.username||'Member')}</strong></span><button class="outline-btn" data-action="unblock" data-id="${id}">Unblock</button></div>`}).join('')||'<p class="muted">You have not blocked anyone.</p>'}</div></div></div>`;
   if(m.type==='comments') {
@@ -746,9 +768,42 @@ async function hydratePosts(rows) {
   await loadReelViewCounts(rows.filter(x=>x.is_reel).map(x=>x.id));
   return out;
 }
+async function checkReachAdmin(){
+ const owner=uid();S.reachAdmin=false;
+ if(!owner||String(S.user?.email||'').toLowerCase()!=='crodyto@gmail.com')return;
+ const {data,error}=await db.rpc('vibra_is_reach_admin');
+ if(!error&&uid()===owner){S.reachAdmin=data===true;render();}
+}
+async function openReachAdmin(query=''){
+ if(!S.reachAdmin)throw Error('Admin access denied');
+ const {data,error}=await db.rpc('vibra_admin_accounts',{p_query:String(query).slice(0,80)});
+ if(error)throw error;S.adminAccounts=data||[];S.adminQuery=String(query).slice(0,80);showModal('reach-admin');
+}
+async function setAdminReach(account,target){
+ if(!S.reachAdmin)throw Error('Admin access denied');
+ if(!Number.isInteger(target)||target<0||target>1000000)throw Error('Enter a reach target between 0 and 1,000,000');
+ const {error}=await db.rpc('vibra_admin_set_reach',{p_account:account,p_target:target});
+ if(error)throw error;toast(target?'Reach target saved':'Organic reach restored');await openReachAdmin(S.adminQuery);
+}
+async function recordReachImpression(id){
+ const owner=uid(),post=S.posts.get(id);
+ if(!owner||!post||post.user_id===owner||!post.reach_priority||S.reachRecorded.has(post.user_id))return;
+ S.reachRecorded.add(post.user_id);
+ try{const {error}=await db.rpc('vibra_record_reach_impression',{p_post:id});if(error)throw error;}catch(e){if(uid()===owner)S.reachRecorded.delete(post.user_id);}
+}
+async function rankedPosts(surface,offset,limit,tag=''){
+ const {data,error}=await db.rpc('vibra_ranked_posts',{p_surface:surface,p_offset:offset,p_limit:limit,p_tag:tag});
+ if(!error)return data||[];
+ // An unavailable recommendation service should never prevent regular browsing.
+ let query=db.from('posts').select('*').order('created_at',{ascending:false}).range(offset,offset+limit-1);
+ if(surface==='reels')query=query.eq('is_reel',true);
+ if(tag)query=query.ilike('caption',`%#${tag}%`);
+ return check(await query);
+}
+
 async function fetchFeed() {
   const owner=uid(), token=S.screenToken;
-  const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).range(0,17));
+  const rows=await rankedPosts('feed',0,18);
   if(uid()!==owner)return;
   const hydratedFirst=await hydratePosts(rows);
   if(uid()!==owner||S.screenToken!==token)return;
@@ -757,7 +812,7 @@ async function fetchFeed() {
   setTimeout(async()=>{
     if(uid()!==owner||S.view!=='home'||S.screenToken!==token)return;
     try {
-      const later=check(await db.from('posts').select('*').order('created_at',{ascending:false}).range(18,44));
+      const later=await rankedPosts('feed',18,27);
       if(!later.length||uid()!==owner||S.screenToken!==token)return;
       const hydrated=await hydratePosts(later);
       if(uid()!==owner||S.screenToken!==token)return;
@@ -768,14 +823,10 @@ async function fetchFeed() {
   },950);
 }
 async function fetchExplore() {
-  const rows=check(await db.from('posts').select('*').order('created_at',{ascending:false}).limit(60));
+  const rows=await rankedPosts('explore',0,60);
   S.explore=await hydratePosts(rows);
 }
-async function fetchReelPage(offset=0){
-  let query=db.from('posts').select('*').eq('is_reel',true).order('created_at',{ascending:false}).range(offset,offset+REEL_PAGE_SIZE-1);
-  if(S.reelTag)query=query.ilike('caption',`%#${S.reelTag}%`);
-  return check(await query);
-}
+async function fetchReelPage(offset=0){return rankedPosts('reels',offset,REEL_PAGE_SIZE,S.reelTag||'');}
 async function fetchReels() {
   const targetId=S.reelStartId||(!S.reelTag?S.reelActiveId:null);
   const rows=await fetchReelPage(0);
@@ -828,15 +879,16 @@ async function fetchPushPreferences(){
   const {data,error}=await db.from('push_preferences').select('enabled,messages,likes,comments,follows,mentions,stories,suggestions')
     .eq('user_id',uid()).maybeSingle();
   if(error){console.warn('Push preferences unavailable',error.message);return;}
-  if(uid()===owner&&data)S.pushPreferences={...S.pushPreferences,...data};
+  if(uid()===owner)S.pushPreferences={enabled:true,messages:true,likes:true,comments:true,follows:true,mentions:true,stories:true,suggestions:true,...data};
 }
 async function saveNativePushToken(token){
-  if(!isAndroidApp||!firebaseAvailable||!S.user||!token)return;
+  const owner=uid();if(!isAndroidApp||!firebaseAvailable||!owner||!token||!S.pushPreferences.enabled)return;
   const {error}=await db.from('push_devices').upsert({
-    user_id:uid(), token, platform:'android', last_seen_at:new Date().toISOString()
+    user_id:owner, token, platform:'android', direct_reply:true, last_seen_at:new Date().toISOString()
   },{onConflict:'user_id,token'});
+  if(uid()!==owner)return;
   if(error){S.pushRegistered=false;console.warn('FCM token registration failed',error.message);}
-  else S.pushRegistered=true;
+  else {S.pushRegistered=true;if(S.modal?.type==='settings')refreshModal();}
 }
 async function startPushForAccount(){
   const owner=uid();if(!isAndroidApp||!owner)return;
@@ -844,7 +896,8 @@ async function startPushForAccount(){
   if(uid()!==owner)return;
   if(S.pushPreferences.enabled){
     try {
-      const state=await registerNativePush({askPermission:false});
+      // First-launch permission is handled independently of authentication.
+      const state=await registerNativePush();
       if(uid()===owner&&state?.token)await saveNativePushToken(state.token);
     }catch(error){console.warn('FCM resume failed',error);}
   }
@@ -872,7 +925,7 @@ async function openNativeNotification(payload){
 }
 window.__VIBRA_PUSH_OPEN__=openNativeNotification;
 window.addEventListener('vibra:fcm-token',event=>{
-  if(S.user&&event?.detail?.token)void saveNativePushToken(event.detail.token);
+  if(S.user&&S.pushPreferences.enabled&&event?.detail?.token)void saveNativePushToken(event.detail.token);
 });
 window.addEventListener('vibra:push-received',()=>{
   if(S.user)void fetchNotifications().then(()=>{toast('New Vibra activity');render();}).catch(()=>{});
@@ -881,6 +934,11 @@ window.addEventListener('vibra:push-status',event=>{
   if(event?.detail?.message)toast(event.detail.message);
 });
 
+async function acknowledgeDelivered(ids,owner=uid()){
+ const unique=[...new Set((ids||[]).filter(Boolean))];if(!owner||uid()!==owner||!unique.length)return;
+ const {error}=await db.from('messages').update({delivered_at:new Date().toISOString()}).in('id',unique).neq('sender_id',owner).is('delivered_at',null);
+ if(error)console.warn('Message delivery acknowledgement unavailable',error.message);
+}
 async function fetchNotifications() {
   const owner=uid();if(!owner)return;
   const [activity,messages,activityCount,chatCount]=await Promise.all([
@@ -890,7 +948,9 @@ async function fetchNotifications() {
     db.from('notifications').select('id',{count:'exact',head:true}).eq('user_id',owner).eq('kind','message').eq('is_read',false)
   ]);
   if(uid()!==owner)return;
-  const rows=[...check(activity),...check(messages)];
+  const incoming=check(messages);
+  void acknowledgeDelivered(incoming.map(n=>n.message_id),owner).catch(()=>{});
+  const rows=[...check(activity),...incoming];
   S.notifications=rows;S.activityUnread=activityCount.count??rows.filter(n=>n.kind!=='message'&&!n.is_read).length;S.chatUnread=chatCount.count??rows.filter(n=>n.kind==='message'&&!n.is_read).length;
   await ensureProfiles(rows.map(x=>x.actor_id));
 }
@@ -900,8 +960,9 @@ async function fetchConversations() {
   if(uid()!==id)return;
   S.chatSummaries=new Map();
   if(rows.length){
-    const previews=check(await db.from('messages').select('id,conversation_id,sender_id,body,media_type,shared_post_id,created_at,read_at').in('conversation_id',rows.map(c=>c.id)).order('created_at',{ascending:false}).limit(500));
+    const previews=check(await db.from('messages').select('id,conversation_id,sender_id,body,media_type,shared_post_id,created_at,read_at,delivered_at').in('conversation_id',rows.map(c=>c.id)).order('created_at',{ascending:false}).limit(500));
     if(uid()!==id)return;
+    void acknowledgeDelivered(previews.filter(m=>m.sender_id!==id&&!m.delivered_at).map(m=>m.id),id).catch(()=>{});
     previews.forEach(m=>{
       const old=S.chatSummaries.get(m.conversation_id)||{unread:0,last:null};
       if(!old.last)old.last=m;
@@ -918,11 +979,20 @@ async function fetchMessages(id) {
   const rows=check(await db.from('messages').select('*').eq('conversation_id',id).order('created_at',{ascending:false}).limit(200));
   if(uid()!==owner||S.activeChat!==id)return;
   S.messages=rows.reverse();
+  if(S.selectedMessage&&!S.messages.some(m=>m.id===S.selectedMessage)){S.selectedMessage=null;if(['dm-info','dm-delete'].includes(S.modal?.type))S.modal=null;}
   const related=[...new Set(rows.map(m=>m.shared_post_id).filter(Boolean))].filter(id=>!S.posts.has(id));
   if(related.length){const posts=check(await db.from('posts').select('*').in('id',related).limit(100));await hydratePosts(posts);}
   if(uid()!==owner||S.activeChat!==id)return;
-  const {error}=await db.from('messages').update({read_at:new Date().toISOString()}).eq('conversation_id',id).neq('sender_id',owner).is('read_at',null);
-  if(error)console.warn('Could not mark messages read:',error.message);
+  const unread=rows.filter(m=>m.sender_id!==owner&&!m.read_at).map(m=>m.id);
+  if(document.hidden||S.view!=='messages'){
+    void acknowledgeDelivered(rows.filter(m=>m.sender_id!==owner&&!m.delivered_at).map(m=>m.id),owner).catch(()=>{});
+    return;
+  }
+  if(unread.length){
+    const {data:receipts,error}=await db.from('messages').update({read_at:new Date().toISOString()}).in('id',unread).neq('sender_id',owner).is('read_at',null).select('id,read_at,delivered_at');
+    if(error)console.warn('Could not mark messages read:',error.message);
+    else if(uid()===owner&&S.activeChat===id){const map=new Map((receipts||[]).map(m=>[m.id,m]));S.messages=S.messages.map(m=>map.has(m.id)?{...m,...map.get(m.id)}:m);}
+  }
   if(uid()===owner&&S.activeChat===id){
     const {error:readError}=await db.from('notifications').update({is_read:true}).eq('user_id',owner).eq('kind','message').eq('target_id',id).eq('is_read',false);
     if(!readError)await fetchNotifications();
@@ -1014,7 +1084,7 @@ async function loadScreen(view,{fromHistory=false}={}) {
     S.reelObserver?.disconnect();
   }
   const token=++S.screenToken;
-  S.view=view; S.modal=null; S.loading=view!=='home';
+  S.view=view; S.modal=null; if(changing)S.selectedMessage=null; S.loading=view!=='home';
   if(view==='home'){S.feedPending=true;S.feedError=null;}
   render();
   if(changing)window.scrollTo({top:0,left:0,behavior:'instant'});
@@ -1160,6 +1230,7 @@ async function postInsights(postId){
   showModal('post-insights',{postId,viewsCount:v.count||0,likesCount:l.count||0,viewers:views.map(x=>getProfile(x.user_id)).filter(Boolean),likers:likes.map(x=>getProfile(x.user_id)).filter(Boolean)});
 }
 async function markPostSeen(id){
+  if(!document.hidden)void recordReachImpression(id);
   if(!uid()||S.postSeen.has(id))return;
   const p=S.posts.get(id);if(!p||p.user_id===uid())return;
   S.postSeen.add(id);
@@ -1172,9 +1243,9 @@ function installPostObserver(){
   S.postObserver=new IntersectionObserver(entries=>{
     entries.filter(x=>x.isIntersecting&&x.intersectionRatio>=.6).forEach(x=>{
       const id=x.target.dataset.postId;
-      if(!id||S.postSeen.has(id))return;
+      if(!id||(S.postSeen.has(id)&&(!S.posts.get(id)?.reach_priority||S.reachRecorded.has(S.posts.get(id)?.user_id))))return;
       S.postObserver.unobserve(x.target);
-      setTimeout(()=>{if(S.user&&S.posts.has(id))markPostSeen(id).catch(console.warn);},650);
+      setTimeout(()=>{const el=x.target,r=el.getBoundingClientRect(),visible=Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));if(S.user&&!document.hidden&&el.isConnected&&r.height>0&&visible/r.height>=.6&&S.posts.has(id))markPostSeen(id).catch(console.warn);},650);
     });
   },{threshold:[.6]});
   document.querySelectorAll('.post-card[data-post-id]').forEach(x=>S.postObserver.observe(x));
@@ -1343,7 +1414,7 @@ async function newChat(otherId) {
 }
 async function openChat(id) {
   const owner=uid();if(!owner)return;
-  S.activeChat=id;S.messages=[];render();
+  S.activeChat=id;S.selectedMessage=null;S.messages=[];render();
   await fetchMessages(id);
   if(uid()!==owner||S.activeChat!==id)return;
   if(S.chatChannel)await db.removeChannel(S.chatChannel);
@@ -1382,13 +1453,16 @@ async function shareToUser(postId,friendId){
  await sendMessage('',null,postId);
  toast('Shared in your chat');
 }
-async function unsendMessage(id){
+async function deleteSelectedMessage(id,everyone){
  const m=S.messages.find(x=>x.id===id);
- if(!m||m.sender_id!==uid())throw Error('You can only unsend your own messages');
- if(!confirm('Unsend this message for both people?'))return;
- const {error}=await db.from('messages').delete().eq('id',id).eq('sender_id',uid());if(error)throw error;
- if(m.media_path)await db.storage.from('media').remove([m.media_path]);
- await fetchMessages(S.activeChat);render();toast('Message unsent');
+ if(!m)throw Error('Message unavailable');
+ if(everyone&&!canDeleteEveryone(m))throw Error('Delete for everyone is available until 24 hours after Seen');
+ const result=await db.rpc('vibra_delete_message',{p_message:id,p_everyone:everyone});
+ if(result.error)throw result.error;
+ if(everyone&&m.media_path)await db.storage.from('media').remove([m.media_path]);
+ S.selectedMessage=null;closeModal();
+ S.messages=S.messages.filter(x=>x.id!==id);
+ await fetchMessages(S.activeChat);await fetchConversations();render();toast(everyone?'Deleted for everyone':'Deleted for you');
 }
 async function openSharedPost(id){
  const post=S.posts.get(id);
@@ -1450,14 +1524,14 @@ async function bootstrapUser(user) {
         renderProfileLoading();
       }
     },8000);
-    S.user=user;S.bootError=null;rememberAccount(user.email);S.me=null;S.people.clear();S.posts.clear();S.feed=[];S.explore=[];S.reels=[];S.stories=[];
+    S.user=user;S.reachAdmin=false;S.adminAccounts=[];S.reachRecorded.clear();S.bootError=null;rememberAccount(user.email);S.me=null;S.people.clear();S.posts.clear();S.feed=[];S.explore=[];S.reels=[];S.stories=[];
     S.view='home';S.viewUser=null;S.storyStats.clear();S.postSeen.clear();S.activeChat=null;
     S.reelPausedByUser.clear();S.reelTracking.clear();readReelState();render();
     try {
       await fetchMe();
       if(uid()!==user.id||!S.me)return;
       clearTimeout(profileSlowTimer);
-      void startPushForAccount();
+      void startPushForAccount();void checkReachAdmin();
       // Optional social tables must not turn a valid Auth session into a failed login.
       // RLS still controls what a signed-in user can see on the server.
       // The profile is enough to enter Home. Optional networks run in the
@@ -1502,6 +1576,10 @@ function subscribeGlobal() {
     .on('postgres_changes',{event:'*',schema:'public',table:'conversations',filter:`created_by=eq.${uid()}`},async()=>{
       if(S.view==='messages'){try{await fetchConversations();render();}catch(e){console.warn(e);}}
     })
+    .on('postgres_changes',{event:'DELETE',schema:'public',table:'messages'},async(payload)=>{
+      if(S.view==='messages'&&S.activeChat&&S.messages.some(m=>m.id===payload.old?.id)){try{await fetchMessages(S.activeChat);await fetchConversations();render();}catch(e){console.warn(e);}}
+      else if(S.view==='messages'){try{await fetchConversations();render();}catch(e){console.warn(e);}}
+    })
     .on('postgres_changes',{event:'INSERT',schema:'public',table:'messages'},async()=>{
       if(S.view==='messages'){try{await fetchConversations();render();}catch(e){console.warn(e);}}
     }).subscribe();
@@ -1520,10 +1598,27 @@ async function signOut() {
   const {error}=await db.auth.signOut({scope:'local'});if(error)throw error;
   if(S.reelPersistTimer){clearTimeout(S.reelPersistTimer);S.reelPersistTimer=0;}
   S.reelActiveId=null;S.reelStartId=null;S.reelTag='';S.reelProgress.clear();S.reelInterests={};
-  S.user=null;S.me=null;S.channel=null;S.chatChannel=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.people.clear();S.posts.clear();S.conversations=[];S.messages=[];S.chatSummaries.clear();S.activeChat=null;S.following.clear();S.blocked.clear();S.saved.clear();S.storyStats.clear();S.postSeen.clear();S.signed.clear();render();
+  S.user=null;S.reachAdmin=false;S.adminAccounts=[];S.reachRecorded.clear();S.me=null;S.channel=null;S.chatChannel=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.people.clear();S.posts.clear();S.conversations=[];S.messages=[];S.chatSummaries.clear();S.activeChat=null;S.following.clear();S.blocked.clear();S.saved.clear();S.storyStats.clear();S.postSeen.clear();S.signed.clear();render();
 }
 
 // ────────── Input events ──────────
+// A stationary two-second press selects a message; scrolling cancels the gesture.
+let dmPress=null,dmSuppressUntil=0;
+function cancelDmPress(){if(dmPress)clearTimeout(dmPress.timer);dmPress=null;}
+document.addEventListener('pointerdown',e=>{
+ const bubble=e.target.closest?.('[data-message-id]');if(!bubble||e.button!==0)return;
+ cancelDmPress();const id=bubble.dataset.messageId;
+ dmPress={id,x:e.clientX,y:e.clientY,pointer:e.pointerId,timer:setTimeout(()=>{
+   dmPress=null;dmSuppressUntil=Date.now()+700;dmSelect(id);
+   try{navigator.vibrate?.(25);}catch{}
+ },2000)};
+},{passive:true});
+document.addEventListener('pointermove',e=>{if(dmPress&&e.pointerId===dmPress.pointer&&Math.hypot(e.clientX-dmPress.x,e.clientY-dmPress.y)>12)cancelDmPress();},{passive:true});
+for(const event of ['pointerup','pointercancel','scroll'])document.addEventListener(event,cancelDmPress,{capture:true,passive:true});
+document.addEventListener('contextmenu',e=>{const bubble=e.target.closest?.('[data-message-id]');if(!bubble)return;e.preventDefault();if(e.pointerType==='mouse')dmSelect(bubble.dataset.messageId);});
+document.addEventListener('keydown',e=>{const bubble=e.target.closest?.('[data-message-id]');if(bubble&&e.target===bubble&&(e.key==='Enter'||e.key===' ')){e.preventDefault();dmSelect(bubble.dataset.messageId);}else if(e.key==='Escape'&&S.selectedMessage&&!S.modal)dmClearSelection();});
+document.addEventListener('click',e=>{if(Date.now()<dmSuppressUntil&&e.target.closest?.('[data-message-id]')){e.preventDefault();e.stopImmediatePropagation();}},true);
+
 document.addEventListener('click', async e=>{
   const btn=e.target.closest('[data-action]');if(!btn)return;
   const action=btn.dataset.action,id=btn.dataset.id;
@@ -1591,16 +1686,9 @@ document.addEventListener('click', async e=>{
       case 'close-modal':closeModal();break;
       case 'edit-profile':showModal('edit');break;
       case 'open-settings':showModal('settings');break;
-      case 'enable-native-push':{
-        const status=await registerNativePush({askPermission:true});
-        if(!status.enabled){toast(status.reason||'Notifications unavailable');break;}
-        if(status.token)await saveNativePushToken(status.token);
-        toast('Android notifications enabled');
-        refreshModal();
-        break;
-      }
+      case 'open-reach-admin':await openReachAdmin();break;
       case 'install-app':await installApp();break;
-      case 'inbox-tab':S.inboxTab=btn.dataset.tab==='requests'?'requests':'chats';S.activeChat=null;S.messages=[];render();break;
+      case 'inbox-tab':S.selectedMessage=null;S.inboxTab=btn.dataset.tab==='requests'?'requests':'chats';S.activeChat=null;S.messages=[];render();break;
       case 'request-decision':await decideRequest(id,btn.dataset.status);break;
       case 'toggle-theme':S.light=!S.light;try{localStorage.setItem('vibra-theme',S.light?'light':'dark');}catch{}paint();break;
       case 'toggle-private':await togglePrivate();break;
@@ -1611,7 +1699,11 @@ document.addEventListener('click', async e=>{
       case 'choose-account':S.loginEmail=btn.dataset.email;renderAuth();document.querySelector('.auth-card input[name=password]')?.focus();break;
       case 'share-to-user':await shareToUser(btn.dataset.post,id);break;
       case 'copy-share-link':await copyShareLink(id);break;
-      case 'unsend-message':await unsendMessage(id);break;
+      case 'dm-clear-selection':dmClearSelection();break;
+      case 'dm-message-info':showModal('dm-info',{messageId:id});break;
+      case 'dm-message-delete':showModal('dm-delete',{messageId:id});break;
+      case 'dm-delete-me':await deleteSelectedMessage(id,false);break;
+      case 'dm-delete-everyone':if(!btn.disabled)await deleteSelectedMessage(id,true);break;
       case 'open-shared-post':await openSharedPost(id);break;
       case 'profile-username':await openUsername(btn.dataset.username);break;
       case 'pick-mention':{const box=btn.closest('.mention-root'),input=box?.querySelector('[data-mention-input]');if(input){const before=input.value.slice(0,input.selectionStart),after=input.value.slice(input.selectionStart),m=before.match(/(^|\s)@([a-z0-9_]{0,24})$/i);if(m){const newBefore=before.slice(0,before.length-m[2].length-1)+ '@'+btn.dataset.username+' ';input.value=newBefore+after;input.focus();input.setSelectionRange(newBefore.length,newBefore.length);box.querySelector('.mention-choices').hidden=true;}}break;}
@@ -1646,7 +1738,7 @@ document.addEventListener('click', async e=>{
       case 'new-chat':showModal('new-chat');break;
       case 'dm-user':await newChat(id);break;
       case 'open-chat':await openChat(id);break;
-      case 'close-chat':S.activeChat=null;render();break;
+      case 'close-chat':S.activeChat=null;S.selectedMessage=null;render();break;
       case 'notification-post':closeModal();await openComments(id);break;
       case 'notification-story':closeModal();await openStory(btn.dataset.kind==='story_like'?uid():btn.dataset.actor);break;
       case 'notification-chat':closeModal();await navigate('messages');await openChat(id);break;
@@ -1684,6 +1776,8 @@ document.addEventListener('submit',async e=>{
         await bootstrapUser(data.user);
       }
     }
+    if(kind==='reach-admin-search'){await openReachAdmin(String(values.get('query')||''));return;}
+    if(kind==='reach-admin-save'){await setAdminReach(String(values.get('account')),Number(values.get('target')));return;}
     if(kind==='create') await publishPost(values);
     if(kind==='edit-profile') await saveProfile(values);
     if(kind==='edit-story') await updateStory(values);
@@ -1700,7 +1794,7 @@ document.addEventListener('submit',async e=>{
       if(error)throw error;
       S.pushPreferences={...S.pushPreferences,...prefs};
       if(prefs.enabled&&isAndroidApp) {
-        const res=await registerNativePush({askPermission:true});
+        const res=await registerNativePush();
         if(res.token)await saveNativePushToken(res.token);
       }
       toast('Notification preferences saved');
@@ -1781,6 +1875,7 @@ document.addEventListener('keydown',e=>{
 });
 
 document.addEventListener('visibilitychange',()=>{
+ if(!document.hidden&&S.user&&S.view==='messages'&&S.activeChat)void fetchMessages(S.activeChat).then(()=>render()).catch(()=>{});
  if(document.hidden&&S.view==='reels'){
   captureReelPlayback({persist:true});
   document.querySelectorAll('.reel-vid').forEach(v=>v.pause());
