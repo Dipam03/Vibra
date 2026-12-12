@@ -787,7 +787,7 @@ function modalMarkup() {
         <div class="detail-comments"><div class="detail-caption">${avatar(person,'sm')}<p><strong>${h(person?.username)} ${badge(person)}</strong> ${captionHtml(p.caption)}</p></div>${m.loading?'<div class="muted empty-comments">Loading comments…</div>':m.comments?.length?m.comments.map(c=>{
           const p2=getProfile(c.user_id);return `<div class="comment-entry ${c.parent_id?'is-reply':''}">${avatar(p2,'sm')}<div><p><strong>${h(p2?.username||'member')} ${badge(p2)}</strong> ${mentionHtml(c.body)}</p><small>${niceTime(c.created_at)}${canCommentOn(p.user_id)?` · <button data-action="reply" data-id="${c.id}" data-username="${a(p2?.username||'member')}">Reply</button>`:''}${c.user_id===uid()||p.user_id===uid()?` · <button data-action="delete-comment" data-id="${c.id}">Delete</button>`:''}</small></div></div>`;
         }).join(''):'<div class="muted empty-comments">No comments yet. Start the conversation.</div>'}</div>
-        <div class="detail-actionbar"><button class="icon-btn ${p.liked?'is-liked':''}" data-action="like" data-id="${p.id}">${I('heart',23)}</button><button class="icon-btn" data-action="share" data-id="${p.id}">${I('send',22)}</button><button class="icon-btn ${S.saved.has(p.id)?'is-saved':''}" data-action="save" data-id="${p.id}">${I('bookmark',23)}</button><span>${num(p.likeCount||0)} likes</span></div>
+        <div class="detail-actionbar"><button class="icon-btn ${p.liked?'is-liked':''}" data-action="like" data-id="${p.id}">${I('heart',23)}</button><button class="icon-btn" data-action="share" data-id="${p.id}">${I('send',22)}</button><button class="icon-btn ${S.saved.has(p.id)?'is-saved':''}" data-action="save" data-id="${p.id}">${I('bookmark',23)}</button><span>${num(p.likeCount||0)} likes</span>${p.user_id!==uid()?`<button class="icon-btn" aria-label="Report content" data-action="mod-report-post" data-id="${a(p.id)}">${I('flag',21)}</button>`:''} </div>
         ${canCommentOn(p.user_id)?`<form class="detail-reply" data-form="comment" data-post-id="${p.id}"><div class="mention-root"><input name="body" data-mention-input="1" required maxlength="1000" placeholder="${m.replyTo?'Reply to @'+m.replyTo.username:'Add a comment... @friend'}" autocomplete="off" /><div class="mention-choices" hidden></div></div><input type="hidden" name="parent_id" value="${a(m.replyTo?.id||'')}" /><button type="submit">Post</button></form>`:'<div class="comment-closed">This account limits who can comment.</div>'}</div></div></div>`;
   }
   if(m.type==='story') {
@@ -1493,6 +1493,7 @@ async function sendComment(postId,body,parent_id=null) {
   if(error)throw new Error(`${error.message}${error.code==='42501'?' — Check comment privacy and run supabase-upgrade-v2.sql.':''}`);
   if(!data?.id)throw Error('Comment was not saved');
   const p=S.posts.get(postId);if(p)p.commentCount=(p.commentCount||0)+1;
+  if(S.modal?.type==='comments'&&S.modal.postId===postId){S.modal.replyTo=null;const input=document.querySelector('.detail-reply input[name=body]');if(input)input.value='';}
   await openComments(postId);
   toast('Comment posted');
 }
