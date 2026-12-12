@@ -1384,7 +1384,7 @@ function renderAuth() {
   setAppHtml(`<main class="auth-layout"><section class="auth-showcase"><div class="auth-logo"><span class="brand-emblem">v.</span> vibra<span class="brand-dot">.</span></div><div class="showcase-content"><span class="showcase-tag">✦ A LITTLE MORE CONNECTED</span><h1>Life is better<br>when we <em>share it.</em></h1><p>A home for your favorite moments, the people you love, and everything in between.</p><div class="showcase-collage"><div class="collage-tall"><span>Collect moments.<br>Not things.</span></div><div class="collage-small one">${I('heart',36)}</div><div class="collage-small two">${I('sparkles',33)}</div></div></div><div class="showcase-footer">A place to be you. © ${new Date().getFullYear()} Vibra</div></section>
     <section class="auth-main"><div class="auth-card"><div class="auth-mobile-brand"><span class="brand-emblem">v.</span> vibra<span class="brand-dot">.</span></div><span class="eyebrow">WELCOME TO VIBRA</span><h2>${signup?'Create your account':'Good to have you back.'}</h2><p class="auth-subtitle">${signup?'Join a community made for the moments that matter.':'Your people and your favorite moments are waiting.'}</p><div class="auth-tabs"><button data-action="auth-mode" data-mode="login" class="${!signup?'selected':''}">Log in</button><button data-action="auth-mode" data-mode="signup" class="${signup?'selected':''}">Sign up</button></div>
     <form data-form="auth">${signup?`<label>Display name<input name="display_name" maxlength="80" required placeholder="Your name" autocomplete="name" /></label><label>Username<input name="username" maxlength="24" pattern="[a-zA-Z0-9_]{3,24}" required placeholder="your_username" autocomplete="username" /></label>`:''}<label>Email<input name="email" type="email" required autocomplete="email" placeholder="you@example.com" value="${a(S.loginEmail||'')}" /></label><label>Password<input name="password" type="password" minlength="8" required autocomplete="${signup?'new-password':'current-password'}" placeholder="At least 8 characters" /></label>${!signup?`<button type="button" class="forgot" data-action="forgot-password">Forgot password?</button>`:''}<button class="primary-btn btn-full auth-submit" type="submit">${signup?'Create account':'Log in'} ${I('arrow-right',18)}</button></form>
-    <div class="recent-accounts">${!signup&&recentAccounts().length?`<small>RECENT ACCOUNTS</small><div>${recentAccounts().map(email=>`<button type="button" data-action="choose-account" data-email="${a(email)}">${I('circle-user-round',16)} ${h(email)}</button>`).join('')}</div>`:''}</div><div class="auth-divider"><span>or continue with</span></div><button class="google-btn" data-action="google-auth"><strong class="google-g">G</strong> Google</button>${IS_NATIVE_ANDROID ? '' : `<div class="auth-install">${installButton('outline-btn auth-install-btn')}</div>`}<p class="auth-disclaimer">By continuing, you agree to use this social space respectfully. ${signup?'Check your email to confirm your account if verification is enabled.':''}</p></div></section></main>`);
+    ${!signup?'<div class="auth-verification-help"><span>Verification email opening localhost?</span><button type="button" data-action="resend-confirmation">Resend verification link</button></div>':''}<div class="recent-accounts">${!signup&&recentAccounts().length?`<small>RECENT ACCOUNTS</small><div>${recentAccounts().map(email=>`<button type="button" data-action="choose-account" data-email="${a(email)}">${I('circle-user-round',16)} ${h(email)}</button>`).join('')}</div>`:''}</div><div class="auth-divider"><span>or continue with</span></div><button class="google-btn" data-action="google-auth"><strong class="google-g">G</strong> Google</button>${IS_NATIVE_ANDROID ? '' : `<div class="auth-install">${installButton('outline-btn auth-install-btn')}</div>`}<p class="auth-disclaimer">By continuing, you agree to use this social space respectfully. ${signup?'Check your email to confirm your account if verification is enabled.':''}</p></div></section></main>`);
   icons();
 }
 let currentBoot = null, bootUserId = null;
@@ -1486,6 +1486,19 @@ document.addEventListener('click', async e=>{
         break;
       }
       case 'auth-mode': S.authMode=btn.dataset.mode;render();break;
+      case 'resend-confirmation': {
+        const email=String(document.querySelector('.auth-card input[name=email]')?.value||S.loginEmail||'').trim().toLowerCase();
+        if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))throw Error('Enter your registration email address first.');
+        const {error}=await db.auth.resend({
+          type:'signup',
+          email,
+          options:{emailRedirectTo:EMAIL_CONFIRM_REDIRECT}
+        });
+        if(error)throw error;
+        S.loginEmail=email;
+        toast('New verification email requested. Check your inbox for the Vibra link.');
+        break;
+      }
       case 'forgot-password': {
         const email=document.querySelector('[name=email]')?.value?.trim();
         if(!email)throw Error('Enter your email address first');
