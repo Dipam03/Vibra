@@ -21,4 +21,13 @@ for(const feature of ['sendMessage','fetchReels','fetchStories','postInsights','
   if(feature==='reelWatch')continue;
   assert.ok(js.includes(feature),`Legacy feature missing: ${feature}`);
 }
-console.log('Vibra source structure, manifest, icons and preserved social actions verified.');
+// Guard against regression: React TopHeader is a separate component from the legacy UI.
+const reactChrome=readFileSync('src/components/ReactChrome.jsx','utf8');
+const nativeStyles=readFileSync('src/react.css','utf8');
+const main=readFileSync('src/main.jsx','utf8');
+assert.match(config,/__VIBRA_ANDROID_BUILD__:\s*JSON\.stringify\(onAndroid\)/,'Android build-time platform flag missing');
+assert.match(reactChrome,/!nativeAndroidApp\s*&&\s*<button[^>]+mobile-install-btn/,'React home header must hide install on native Android');
+assert.match(js,/const IS_NATIVE_ANDROID=Capacitor\.isNativePlatform\(\)\s*\|\|\s*__VIBRA_ANDROID_BUILD__\s*===\s*true/,'Legacy native guard missing');
+assert.match(nativeStyles,/html\.vibra-native-app\s+\[data-action="install-app"\]/,'Native install-button CSS fall-back missing');
+assert.match(main,/document\.documentElement\.classList\.add\('vibra-native-app'\)/,'Native document marker missing');
+console.log('Vibra source and native Android install UI regression checks passed.');
