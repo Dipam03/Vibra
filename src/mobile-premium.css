@@ -209,3 +209,21 @@
 @media (prefers-reduced-motion:reduce) {
   .mobile-header,.mobile-bottom {scroll-behavior:auto;}
 }
+
+/* Email verification recovery (invalid localhost links can be reissued). */
+.auth-verification-help{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin:15px 0 0;padding:12px 13px;
+  background:var(--surface);border:1px solid var(--line);
+  border-radius:13px;color:var(--muted);font-size:11px;line-height:1.5;
+}
+.auth-verification-help button{
+  flex:none;border:1px solid #f0444f66;border-radius:10px;
+  padding:9px 10px;background:#f0444f1c;color:var(--pink);
+  font-size:11px;font-weight:800;cursor:pointer;
+}
+.auth-verification-help button:hover{background:#f0444f30;}
+@media(max-width:390px){
+  .auth-verification-help{align-items:flex-start;flex-direction:column;}
+  .auth-verification-help button{min-height:42px;width:100%;}
+}
