@@ -41,6 +41,20 @@ if 'VibraMessagingService' not in xml:
 '''
     xml = xml.replace('</application>', services + '    </application>', 1)
     manifest.write_text(xml, encoding='utf-8')
+
+# The plugin declares Firebase Messaging as an implementation dependency, so the
+# app module needs its own compile-time dependency for our subclass.
+import re
+plugin_gradle=root/'node_modules'/'@capacitor'/'push-notifications'/'android'/'build.gradle'
+version_match=re.search(r"firebaseMessagingVersion\s*=.*?\:\s*['\"]([0-9.]+)['\"]",plugin_gradle.read_text(encoding='utf-8'))
+if not version_match:
+    raise SystemExit('Cannot identify the installed Firebase Messaging library version')
+app_gradle=root/'android'/'app'/'build.gradle'
+gradle=app_gradle.read_text(encoding='utf-8')
+if 'Vibra native direct reply Firebase dependency' not in gradle:
+    gradle += '\n// Vibra native direct reply Firebase dependency\ndependencies {\n    implementation "com.google.firebase:firebase-messaging:' + version_match.group(1) + '"\n}\n'
+    app_gradle.write_text(gradle,encoding='utf-8')
+
 native_src=root/'native-android'
 java_dir=android/'java'/'com'/'dipam03'/'vibra'
 java_dir.mkdir(parents=True,exist_ok=True)
