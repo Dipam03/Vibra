@@ -344,3 +344,12 @@ body{background:var(--bg);color:var(--text)}
   .feed-page{padding-top:12px}
   .story-card{margin-top:0}
 }
+
+/* Vibra v4.4 — accessible Android push preference controls */
+.vibra-push-settings{display:grid;gap:10px;margin:12px 0;padding:15px;border:1px solid rgba(127,127,127,.22);border-radius:14px}
+.vibra-push-settings h3{margin:0 0 4px;font-size:16px}
+.vibra-push-settings p{margin:0}
+.vibra-push-option{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;font-size:14px;cursor:pointer}
+.vibra-push-option input{width:22px;height:22px;accent-color:#ed3347;flex:none;cursor:pointer}
+.vibra-push-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:8px}
+.vibra-push-actions button{min-height:44px}
