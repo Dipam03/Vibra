@@ -1,5 +1,5 @@
-/* Vibra service worker 4.6.0 — repo scope /Vibra/; stale installs are replaced. */
-const CACHE='vibra-shell-react-4-6-0';
+/* Vibra service worker 4.7.0 — repo scope /Vibra/; stale installs are replaced. */
+const CACHE='vibra-shell-react-4-7-0';
 const PREFIX='vibra-shell-';
 const ROOT=new URL('./',self.location.href);
 const CORE=['./','./index.html','./manifest.json','./pwa.js','./icon-192.png','./icon-512.png'];
