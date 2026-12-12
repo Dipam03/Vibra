@@ -13,7 +13,7 @@
     "android:open": "cap open android"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.95.1",
+    "@supabase/supabase-js": "2.95.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "@capacitor/core": "8.0.0",
