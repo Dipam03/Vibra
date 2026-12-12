@@ -63,6 +63,23 @@ function notificationText(kind:string) {
     default:return ["Vibra activity","You have a new notification."];
   }
 }
+// Limit notification content without breaking Unicode Bengali or emoji.
+function previewText(input: unknown, limit: number): string {
+  const clean=String(input??"").replace(/[\u0000-\u001f\u007f-\u009f]/g," ").replace(/\s+/g," ").trim();
+  const chars=Array.from(clean);
+  return chars.length>limit?chars.slice(0,limit-1).join("")+"…":clean;
+}
+function messagePreview(message: {body?: string; media_type?: string; media_path?: string; shared_post_id?: string}, reel=false): string {
+  const body=previewText(message.body,160);
+  if(message.shared_post_id)return reel?"Shared a reel":"Shared a post";
+  if(message.media_path){
+    const media=String(message.media_type||"").toLowerCase();
+    const label=media.includes("video")?"Sent a video":media.includes("audio")?"Sent a voice message":"Sent a photo";
+    return body?previewText(label+": "+body,160):label;
+  }
+  return body||"Sent you a message";
+}
+
 type Queue = { notification_id:string; user_id:string; kind:string; attempts:number; last_attempt_at:string|null };
 
 Deno.serve(async (request:Request)=>{
@@ -120,7 +137,7 @@ Deno.serve(async (request:Request)=>{
     if(claimError||!claimed)continue;
     try {
       const [{data:n,error:nError},{data:p},{data:devices,error:devError}]=await Promise.all([
-        supabase.from("notifications").select("id,user_id,actor_id,target_id,kind").eq("id",row.notification_id).eq("user_id",row.user_id).maybeSingle(),
+        supabase.from("notifications").select("id,user_id,actor_id,target_id,kind,message_id").eq("id",row.notification_id).eq("user_id",row.user_id).maybeSingle(),
         supabase.from("push_preferences").select("enabled,messages,likes,comments,follows,mentions,stories,suggestions").eq("user_id",row.user_id).maybeSingle(),
         supabase.from("push_devices").select("token").eq("user_id",row.user_id).eq("platform","android").limit(15)
       ]);
@@ -132,7 +149,28 @@ Deno.serve(async (request:Request)=>{
           .eq("notification_id",row.notification_id);
         skipped++;continue;
       }
-      const [title,body]=notificationText(n.kind);
+      let [title,body]=notificationText(n.kind);
+      if(n.kind==="message" && n.message_id){
+        const [{data:m,error:mError},{data:profile,error:profileError},{data:c,error:cError}]=await Promise.all([
+          supabase.from("messages").select("id,conversation_id,sender_id,body,media_type,media_path,shared_post_id").eq("id",n.message_id).maybeSingle(),
+          supabase.from("profiles").select("display_name,username").eq("id",n.actor_id).maybeSingle(),
+          supabase.from("conversations").select("created_by,recipient_id").eq("id",n.target_id).maybeSingle()
+        ]);
+        if(mError||profileError||cError)throw Error("Message preview lookup failed");
+        const participants=c&&((c.created_by===n.actor_id&&c.recipient_id===n.user_id)||(c.recipient_id===n.actor_id&&c.created_by===n.user_id));
+        if(!m||!participants||m.sender_id!==n.actor_id||m.conversation_id!==n.target_id){
+          await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null}).eq("notification_id",row.notification_id);
+          skipped++;continue;
+        }
+        let reel=false;
+        if(m.shared_post_id){
+          const {data:post,error:postError}=await supabase.from("posts").select("is_reel").eq("id",m.shared_post_id).maybeSingle();
+          if(postError)throw Error("Shared post lookup failed");
+          reel=Boolean(post?.is_reel);
+        }
+        title=previewText(profile?.display_name,60)|| (profile?.username?"@"+previewText(profile.username,59):"New message");
+        body=messagePreview(m,reel);
+      }
       let transient=false;
       for(const device of devices){
         const res=await fetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(account.project_id)+"/messages:send",{
@@ -154,7 +192,7 @@ Deno.serve(async (request:Request)=>{
         const payload=await res.text();
         if(res.status===404 || (res.status===400 && payload.includes("UNREGISTERED"))) {
           await supabase.from("push_devices").delete().eq("user_id",row.user_id).eq("token",device.token);
-        } else {transient=true; console.warn("FCM delivery error",res.status,payload.slice(0,180));}
+        } else {transient=true; console.warn("FCM delivery error",res.status);}
       }
       if(transient)throw Error("FCM temporary delivery failure");
       await supabase.from("push_dispatch_queue").update({completed_at:new Date().toISOString(),last_error:null})
