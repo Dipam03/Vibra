@@ -4,6 +4,7 @@
 */
 import { createClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
+import { isAndroidApp, firebaseAvailable, registerNativePush, getCurrentPushToken } from '../native/pushNotifications.js';
 import {authRedirectUrl,normalizePublicConfig,profileUsernameCandidates,friendlyAuthError} from '../lib/auth-utils.js';
 const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-public-supabase')||'null');}catch{return null;}})();
 const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || window.VIBRA_CONFIG || {};
@@ -35,7 +36,8 @@ const S = {
   inboxTab:'chats', reelObserver: null, reelPausedByUser:new Set(), preview: false, shareSearchResults:[], lastShareId:null, chatSummaries:new Map(),
   reelActiveId:null, reelStartId:null, reelTag:'', reelOffset:0, reelHasMore:true, reelLoadingMore:false,
   reelProgress:new Map(), reelInterests:{}, reelUpdatedAt:0, reelTracking:new Set(), reelPersistTimer:0, reelLastLocalSave:0,
-  homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set(), feedPending:false, feedError:null
+  homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set(), feedPending:false, feedError:null,
+  pushPreferences:{enabled:true,messages:true,likes:true,comments:true,follows:true}, pushRegistered:false
 };
 const ICON_PATHS = {
   'house':'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-8h6v8"/>',
@@ -595,6 +597,7 @@ function modalMarkup() {
   if(m.type==='settings') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog settings-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">YOUR ACCOUNT</span><h2>Settings</h2></div>${close}</div>
     <div class="settings-row"><div>${I('lock-keyhole',22)}<span><strong>Private account</strong><small>Only approved followers can see your posts</small></span></div><button class="switch ${S.me?.is_private?'checked':''}" data-action="toggle-private" role="switch" aria-checked="${!!S.me?.is_private}"><span></span></button></div>
     <div class="privacy-section"><h3>Privacy and interactions</h3><label class="privacy-control"><span><strong>Who can comment</strong><small>Applies to new comments on your posts</small></span><select data-setting="comment_privacy"><option value="everyone" ${S.me?.comment_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.comment_privacy==='followers'?'selected':''}>Followers</option><option value="off" ${S.me?.comment_privacy==='off'?'selected':''}>Off</option></select></label><label class="privacy-control"><span><strong>Who can message me</strong><small>New contacts go to Message requests</small></span><select data-setting="message_privacy"><option value="everyone" ${S.me?.message_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.message_privacy==='followers'?'selected':''}>Followers</option><option value="none" ${S.me?.message_privacy==='none'?'selected':''}>Nobody</option></select></label><label class="privacy-control"><span><strong>Who sees my stories</strong><small>Followers means approved followers only</small></span><select data-setting="story_audience"><option value="everyone" ${S.me?.story_audience==='everyone'?'selected':''}>Everyone allowed by account privacy</option><option value="followers" ${S.me?.story_audience==='followers'?'selected':''}>Followers only</option></select></label></div>
+    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Choose which Vibra activities can notify your Android phone.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'<button type="button" data-action="enable-native-push" class="outline-btn">Enable on phone</button>':'<span class="muted small">FCM setup is still required for push alerts.</span>'}</div></form>`:''}
     <div class="settings-row"><div>${I('sun-moon',22)}<span><strong>Light appearance</strong><small>Switch between light and dark</small></span></div><button class="switch ${S.light?'checked':''}" data-action="toggle-theme" role="switch" aria-checked="${!!S.light}"><span></span></button></div>
     <button class="settings-link" data-action="install-app">${I('download',21)} Install Vibra on phone ${I('chevron-right',17)}</button><button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
   if(m.type==='password') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Update password</h2>${close}</div><form data-form="new-password"><label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label><button type="submit" class="primary-btn btn-full">Update password</button></form></div></div>`;
@@ -797,6 +800,61 @@ async function fetchSuggestions() {
   rows.forEach(p=>S.people.set(p.id,{...S.people.get(p.id),...p}));
   S.suggestions=rows.filter(p=>!S.following.has(p.id)&&!S.blocked.has(p.id)).slice(0,8);
 }
+async function fetchPushPreferences(){
+  if(!S.user)return;
+  const {data,error}=await db.from('push_preferences').select('enabled,messages,likes,comments,follows')
+    .eq('user_id',uid()).maybeSingle();
+  if(error){console.warn('Push preferences unavailable',error.message);return;}
+  if(data)S.pushPreferences={...S.pushPreferences,...data};
+}
+async function saveNativePushToken(token){
+  if(!isAndroidApp||!firebaseAvailable||!S.user||!token)return;
+  const {error}=await db.from('push_devices').upsert({
+    user_id:uid(), token, platform:'android', last_seen_at:new Date().toISOString()
+  },{onConflict:'user_id,token'});
+  if(error){S.pushRegistered=false;console.warn('FCM token registration failed',error.message);}
+  else S.pushRegistered=true;
+}
+async function startPushForAccount(){
+  if(!isAndroidApp||!S.user)return;
+  await fetchPushPreferences();
+  if(S.pushPreferences.enabled){
+    try {
+      const state=await registerNativePush({askPermission:false});
+      if(state?.token)await saveNativePushToken(state.token);
+    }catch(error){console.warn('FCM resume failed',error);}
+  }
+}
+async function openNativeNotification(payload){
+  if(!payload||!S.user){window.__VIBRA_PUSH_PENDING__=payload;return;}
+  const notificationId=String(payload.notification_id||'');
+  if(!/^[0-9a-f-]{36}$/i.test(notificationId))return;
+  const {data:n,error}=await db.from('notifications').select('id,user_id,actor_id,kind,target_id')
+    .eq('id',notificationId).eq('user_id',uid()).maybeSingle();
+  if(error||!n)return;
+  await db.from('notifications').update({is_read:true}).eq('id',n.id).eq('user_id',uid());
+  window.__VIBRA_PUSH_PENDING__=null;
+  closeModal();
+  if(n.kind==='message'&&n.target_id){
+    await navigate('messages');
+    await openChat(n.target_id);
+  } else if(['like','comment'].includes(n.kind)&&n.target_id){
+    await openComments(n.target_id);
+  } else if(['follow','follow_request','follow_accept'].includes(n.kind)&&n.actor_id){
+    await showProfile(n.actor_id);
+  } else await navigate('notifications');
+}
+window.__VIBRA_PUSH_OPEN__=openNativeNotification;
+window.addEventListener('vibra:fcm-token',event=>{
+  if(S.user&&event?.detail?.token)void saveNativePushToken(event.detail.token);
+});
+window.addEventListener('vibra:push-received',()=>{
+  if(S.user)void fetchNotifications().then(()=>{toast('New Vibra activity');render();}).catch(()=>{});
+});
+window.addEventListener('vibra:push-status',event=>{
+  if(event?.detail?.message)toast(event.detail.message);
+});
+
 async function fetchNotifications() {
   const rows=check(await db.from('notifications').select('*').eq('user_id',uid()).order('created_at',{ascending:false}).limit(75));
   S.notifications=rows; await ensureProfiles(rows.map(x=>x.actor_id));
@@ -1344,6 +1402,7 @@ async function bootstrapUser(user) {
     S.reelPausedByUser.clear();S.reelTracking.clear();readReelState();render();
     try {
       await fetchMe();
+      void startPushForAccount();
       // Optional social tables must not turn a valid Auth session into a failed login.
       // RLS still controls what a signed-in user can see on the server.
       // The profile is enough to enter Home. Optional networks run in the
@@ -1356,6 +1415,10 @@ async function bootstrapUser(user) {
       });
       try { subscribeGlobal(); } catch (err) { console.warn('Realtime unavailable, continuing without it', err); }
       await loadScreen('home');
+      if(window.__VIBRA_PUSH_PENDING__) {
+        const waiting=window.__VIBRA_PUSH_PENDING__;
+        void openNativeNotification(waiting).catch(error=>console.warn('Pending push navigation failed',error));
+      }
       const params=new URLSearchParams(location.search);
       const reel=params.get('reel'),q=params.get('post');
       if(reel&&/^[0-9a-f-]{36}$/i.test(reel)){
@@ -1388,6 +1451,12 @@ function subscribeGlobal() {
     }).subscribe();
 }
 async function signOut() {
+  if(S.user&&isAndroidApp&&getCurrentPushToken()){
+    const {error}=await db.from('push_devices').delete().eq('user_id',uid())
+      .eq('token',getCurrentPushToken());
+    if(error)console.warn('Could not unregister push token on logout',error.message);
+  }
+  S.pushRegistered=false;
   closeModal();
   if(S.channel)await db.removeChannel(S.channel);
   if(S.chatChannel)await db.removeChannel(S.chatChannel);
@@ -1447,6 +1516,14 @@ document.addEventListener('click', async e=>{
       case 'close-modal':closeModal();break;
       case 'edit-profile':showModal('edit');break;
       case 'open-settings':showModal('settings');break;
+      case 'enable-native-push':{
+        const status=await registerNativePush({askPermission:true});
+        if(!status.enabled){toast(status.reason||'Notifications unavailable');break;}
+        if(status.token)await saveNativePushToken(status.token);
+        toast('Android notifications enabled');
+        refreshModal();
+        break;
+      }
       case 'install-app':await installApp();break;
       case 'inbox-tab':S.inboxTab=btn.dataset.tab==='requests'?'requests':'chats';S.activeChat=null;S.messages=[];render();break;
       case 'request-decision':await decideRequest(id,btn.dataset.status);break;
@@ -1535,6 +1612,25 @@ document.addEventListener('submit',async e=>{
     if(kind==='edit-profile') await saveProfile(values);
     if(kind==='edit-story') await updateStory(values);
     if(kind==='edit-post') await updatePost(values);
+    if(kind==='push-preferences') {
+      if(!S.user)throw Error('Sign in before changing notifications');
+      const prefs={
+        user_id:uid(), enabled:values.has('enabled'),
+        messages:values.has('messages'),likes:values.has('likes'),
+        comments:values.has('comments'),follows:values.has('follows'),
+        updated_at:new Date().toISOString()
+      };
+      const {error}=await db.from('push_preferences').upsert(prefs,{onConflict:'user_id'});
+      if(error)throw error;
+      S.pushPreferences={...S.pushPreferences,...prefs};
+      if(prefs.enabled&&isAndroidApp) {
+        const res=await registerNativePush({askPermission:true});
+        if(res.token)await saveNativePushToken(res.token);
+      }
+      toast('Notification preferences saved');
+      refreshModal();
+      return;
+    }
     if(kind==='new-password') {
       const {error}=await db.auth.updateUser({password:String(values.get('password'))});if(error)throw error;
       closeModal();toast('Password updated');
