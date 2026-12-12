@@ -2,6 +2,7 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import './styles.css';
 import './react.css';
+import './mobile-premium.css';
 import App from './App.jsx';
 import './native/androidBridge.js';
 import { Capacitor } from '@capacitor/core';
