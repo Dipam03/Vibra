@@ -1488,7 +1488,7 @@ document.addEventListener('click', async e=>{
       case 'auth-mode': S.authMode=btn.dataset.mode;render();break;
       case 'resend-confirmation': {
         const email=String(document.querySelector('.auth-card input[name=email]')?.value||S.loginEmail||'').trim().toLowerCase();
-        if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))throw Error('Enter your registration email address first.');
+        if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw Error('Enter your registration email address first.');
         const {error}=await db.auth.resend({
           type:'signup',
           email,
