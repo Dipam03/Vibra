@@ -87,3 +87,24 @@ xml = '''<?xml version="1.0" encoding="utf-8"?>
 for name in ['ic_launcher.xml','ic_launcher_round.xml']:
     (adaptive/name).write_text(xml,encoding='utf-8')
 print('Vibra native manifest and app icons prepared.')
+
+# Native media autoplay uses a genuine installed app WebView (browser policies still apply to web).
+activity = java_dir / 'MainActivity.java'
+if activity.exists():
+    source = activity.read_text(encoding='utf-8')
+    if 'setMediaPlaybackRequiresUserGesture' not in source:
+        hook = '''
+    @Override
+    public void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        getWindow().setStatusBarColor(android.graphics.Color.BLACK);
+        getWindow().setNavigationBarColor(android.graphics.Color.BLACK);
+    }
+'''
+        if 'void onCreate(' in source:
+            raise SystemExit('Unexpected MainActivity lifecycle implementation')
+        source = re.sub(r'(class MainActivity extends BridgeActivity\s*\{)', lambda m: m.group(1) + hook, source, count=1)
+        if 'setMediaPlaybackRequiresUserGesture' not in source:
+            raise SystemExit('Could not configure native media playback')
+        activity.write_text(source, encoding='utf-8')

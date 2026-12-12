@@ -29,3 +29,13 @@
 .reel-comment-sheet .detail-reply input{min-width:0}.reel-scroll.reel-sheet-open{overflow:hidden!important}.reel-comment-sheet .detail-caption{opacity:.85}
 @keyframes vibra-sheet-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
 @media(max-width:600px){.mod-panel,.mod-dashboard{padding:15px;max-height:92dvh;width:100%}.mod-tabs{margin:0 -3px 12px}.mod-card{padding:12px}.mod-ticket{gap:8px;padding:10px}.mod-ticket button{flex-shrink:0;font-size:12px}.mod-media{grid-template-columns:repeat(2,minmax(0,1fr))}.reel-comment-sheet.dialog.comments-dialog{height:74dvh!important;max-height:74dvh!important}.mod-summary{flex-wrap:wrap}}
+
+/* Remove Android WebView tap flash without hiding keyboard focus cues. */
+.app-shell.view-reels,.app-shell.view-reels *{-webkit-tap-highlight-color:transparent}
+.app-shell.view-reels .reel-tap-target{outline:0!important;box-shadow:none!important;user-select:none;-webkit-user-select:none}
+.app-shell.view-reels .reels-top{background:linear-gradient(180deg,rgba(0,0,0,.82),rgba(0,0,0,0))!important}
+.app-shell.view-reels .reels-top button,.app-shell.view-reels .reel-actions button,.app-shell.view-reels .reel-discovery button{-webkit-appearance:none;appearance:none;touch-action:manipulation}
+.app-shell.view-reels button:active{background-color:transparent;box-shadow:none}
+.app-shell.view-reels .reel-discovery button.selected:active{background:#f4f4f4}
+.app-shell.view-reels .reel-tap-target:active,.app-shell.view-reels .reel-tap-target:focus{background:transparent!important;outline:none!important}
+.app-shell.view-reels .reels-top button:focus:not(:focus-visible),.app-shell.view-reels .reel-actions button:focus:not(:focus-visible){outline:none}
