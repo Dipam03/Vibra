@@ -10,7 +10,7 @@ const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-
 const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || window.VIBRA_CONFIG || {};
 const ready = !!normalizePublicConfig(config);
 const AUTH_REDIRECT=authRedirectUrl(location.origin);
-const IS_NATIVE_ANDROID=Capacitor.isNativePlatform();
+const IS_NATIVE_ANDROID=Capacitor.isNativePlatform() || __VIBRA_ANDROID_BUILD__ === true;
 const NATIVE_OAUTH_REDIRECT='vibra://auth';
 // Email confirmations, password-reset emails, and OAuth callbacks always return
 // to the one stable production origin, regardless of preview/GitHub Pages host.
