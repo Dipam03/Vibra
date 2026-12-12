@@ -4,6 +4,8 @@
   const SCRIPT = document.currentScript?.src || new URL('pwa.js', location.href).href;
   const BASE = new URL('./', SCRIPT);
   const BASE_PATH = BASE.pathname;
+  // Native Android build, not a PWA/shortcut. GitHub Releases serves the installable APK.
+  const APK_URL = 'https://github.com/Dipam03/Vibra/releases/download/android-v4.4-beta/Vibra-Android-v4.4-debug.apk';
   const URLS = {
     home: BASE.href,
     manifest: new URL('manifest.json?v=4.0', BASE).href,
@@ -54,14 +56,14 @@
     let steps=[];
     if (state.standalone) {
       title='Vibra is already installed';
-      intro=intro || 'You are using the installed web app. Find Vibra on your home screen or app list.';
+      intro=intro || 'You are using the installed web app.';
     } else if (!state.secure) {
       title='Open the live HTTPS website';
       intro=intro || 'This page must use HTTPS for web-app installation.';
       steps=['Open the current HTTPS website on your phone.', 'Tap Install Vibra there.'];
     } else if (state.ios) {
       title='Install Vibra on iPhone';
-      intro=intro || 'Apple does not allow websites to open the Home Screen installation dialog automatically.';
+      intro=intro || 'The Vibra Android APK cannot run on an iPhone. You can add the Vibra website to your iPhone Home Screen instead.';
       steps=['Open the site in Safari.', 'Tap Share (square with an up arrow).','Select Add to Home Screen. If shown, turn on Open as Web App.','Tap Add. Vibra will appear on your home screen.'];
     } else if (state.inAppBrowser) {
       title='Open Vibra in Chrome';
@@ -78,13 +80,14 @@
     const ol=steps.length?`<ol class="vibra-install-steps">${steps.map(s=>`<li>${s}</li>`).join('')}</ol>`:'';
     root.innerHTML=`<section class="vibra-install-panel" role="dialog" aria-modal="true" aria-labelledby="vibra-pwa-title">
       <button class="vibra-install-close" type="button" data-pwa-close aria-label="Close">×</button>
-      <div class="vibra-install-app-row"><img src="${URLS.icon}" alt="Vibra icon" width="64" height="64"><div><strong>Vibra</strong><span>Install from your GitHub Pages website</span></div></div>
+      <div class="vibra-install-app-row"><img src="${URLS.icon}" alt="Vibra icon" width="64" height="64"><div><strong>Vibra</strong><span>Native Android app (APK)</span></div></div>
       <h2 id="vibra-pwa-title">${title}</h2><p id="vibra-pwa-msg"></p>${ol}
       <div id="vibra-pwa-state" class="vibra-install-check" role="status"></div>
       <div class="vibra-install-actions"><button type="button" class="vibra-install-secondary" data-pwa-copy>Copy website link</button><button type="button" class="vibra-install-primary" data-pwa-retry>Try again</button></div>
-      <a href="${URLS.diagnostics}" style="display:block;text-align:center;margin-top:14px;color:#ff6875;text-decoration:underline;font-size:13px;font-weight:700">Check why installation is unavailable</a>
+      <p style="text-align:center;margin-top:14px;font-size:12px;opacity:.7">The Android version downloads as an APK and needs your confirmation to install.</p>
     </section>`;
     root.querySelector('#vibra-pwa-msg').textContent=intro;
+    if (state.ios) root.querySelector('[data-pwa-retry]').hidden=true;
     root.querySelector('#vibra-pwa-state').textContent=state.standalone?'Already installed':state.nativePromptReady?'Native install prompt ready':state.serviceWorkerError?'Service worker error: '+state.serviceWorkerError:'Browser install prompt not ready. Use the instructions above.';
     root.addEventListener('click', e=>{
       if (e.target===root||e.target.closest('[data-pwa-close]')) hide();
@@ -94,36 +97,24 @@
     if(!document.body) return; document.body.append(root);
   }
   function startInstall() {
+    // Every website Install App control downloads the actual Android APK, not a PWA.
+    // A web page cannot silently install an APK; Android asks the user to approve.
+    if (ios()) { guide(); return; }
     if (busy) return;
-    if (standalone() || installed) {guide();return;}
-    if (installEvent) {
-      const event=installEvent;
-      installEvent=null;
-      busy=true;
-      // IMPORTANT: prompt() is called directly from the click handler; not after async checks.
-      try {
-        const promise=event.prompt();
-        Promise.resolve(promise).then(()=>event.userChoice).then(choice=>{
-          if(choice?.outcome==='dismissed') guide('Installation was dismissed. You can use the Chrome menu to install Vibra.');
-        }).catch(err=>guide('The browser did not open the installation prompt: '+(err?.message||'Unknown error'))).finally(()=>{busy=false;});
-      } catch (err) {busy=false;guide('Browser blocked the install prompt: '+(err?.message||'Unknown error'));}
-      return;
-    }
-    if (typeof navigator.install === 'function') {
-      busy=true;
-      try { Promise.resolve(navigator.install()).catch(err=>guide('Browser install did not complete: '+(err?.message||'Unknown error'))).finally(()=>{busy=false;}); }
-      catch (err) {busy=false;guide('Browser install could not start: '+(err?.message||'Unknown error'));}
-      return;
-    }
-    guide();
+    busy=true;
+    // Navigation is executed synchronously during the user gesture. Do not fetch
+    // the GitHub release through CORS or use a window.open blocked by pop-up policies.
+    window.location.assign(APK_URL);
+    busy=false;
   }
   function updateInstallButtons(){
-    const done=standalone()||installed;
+    const native=Boolean(window.Capacitor?.isNativePlatform?.());
+    const done=native || standalone();
     document.body?.classList.toggle('vibra-installed',done);
-    document.querySelectorAll('[data-action="install-app"]').forEach(el=>{
+    document.querySelectorAll('[data-action="install-app"], [data-vibra-install]').forEach(el=>{
       el.hidden=done;
       el.setAttribute('aria-hidden',String(done));
-      el.title=done?'Vibra is installed':installEvent?'Install Vibra now':'Install Vibra (browser instructions)';
+      el.title=done?'Vibra is already installed':ios()?'Add Vibra website to your iPhone':'Download the Vibra Android APK';
     });
   }
   async function setupWorker(){
