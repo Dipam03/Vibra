@@ -71,28 +71,28 @@ jobs:
         run: bash ./gradlew assembleDebug --no-daemon
       - name: Package APK and complete Android Studio sources
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v4.6-debug.apk
-          zip -q -r Vibra-Android-v4.6-Studio-Project.zip android src public firebase scripts capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
+          cp android/app/build/outputs/apk/debug/app-debug.apk Vibra-Android-v4.7-debug.apk
+          zip -q -r Vibra-Android-v4.7-Studio-Project.zip android src public firebase scripts capacitor.config.json package.json vite.config.js index.html ANDROID-README.md \
             -x 'android/.gradle/*' 'android/**/build/*' 'android/build/*'
-          test -s Vibra-Android-v4.6-debug.apk
-          test -s Vibra-Android-v4.6-Studio-Project.zip
-          sha256sum Vibra-Android-v4.6-debug.apk
+          test -s Vibra-Android-v4.7-debug.apk
+          test -s Vibra-Android-v4.7-Studio-Project.zip
+          sha256sum Vibra-Android-v4.7-debug.apk
       - name: Upload installable APK and Android Studio project
         uses: actions/upload-artifact@v4
         with:
-          name: Vibra-Android-v4.6-Beta
+          name: Vibra-Android-v4.7-Beta
           path: |
-            Vibra-Android-v4.6-debug.apk
-            Vibra-Android-v4.6-Studio-Project.zip
+            Vibra-Android-v4.7-debug.apk
+            Vibra-Android-v4.7-Studio-Project.zip
           if-no-files-found: error
           retention-days: 30
       - name: Publish public beta APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-v4.6-beta >/dev/null 2>&1 || \
-            gh release create android-v4.6-beta --target "$GITHUB_SHA" \
-              --title "Vibra Android v4.6 Beta (debug APK)" --prerelease \
-              --notes "Capacitor Android v4.6 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes first-login automatic Android notification permission and token registration. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Not Play Store signed."
-          gh release upload android-v4.6-beta \
-            Vibra-Android-v4.6-debug.apk Vibra-Android-v4.6-Studio-Project.zip --clobber
+          gh release view android-v4.7-beta >/dev/null 2>&1 || \
+            gh release create android-v4.7-beta --target "$GITHUB_SHA" \
+              --title "Vibra Android v4.7 Beta (debug APK)" --prerelease \
+              --notes "Capacitor Android v4.7 test build with notification settings, FCM token registration, verified deep links and a Supabase dispatch queue. Actual remote push requires Google Firebase credentials, Supabase Edge secrets, and a server-side invocation schedule. Includes first-launch notification permission before sign-in; authenticated token registration and no manual enable button. Includes separate Activity/DM badges, mentions, friend-network alerts and safer email redirects. Not Play Store signed."
+          gh release upload android-v4.7-beta \
+            Vibra-Android-v4.7-debug.apk Vibra-Android-v4.7-Studio-Project.zip --clobber

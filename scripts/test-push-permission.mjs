@@ -7,7 +7,16 @@ const flow=createPushPermissionFlow({check:async()=>({receive:state}),request:as
 assert.equal((await flow({autoPrompt:true})).receive,'granted');
 await flow({autoPrompt:true});assert.equal(calls,1);
 state='prompt';await flow({autoPrompt:true});assert.equal(calls,1,'Do not automatically ask again');
-await flow({askPermission:true});assert.equal(calls,2,'Explicit settings request works');
+await flow();assert.equal(calls,1,'Authenticated registration does not request permission again');
+const fresh=createPushPermissionFlow({check:async()=>({receive:'prompt'}),request:async()=>{throw Error('Registration must not trigger a permission request')},storage:null});
+assert.equal((await fresh()).receive,'prompt');
+let accesses=0,resolvePrompt;
+const concurrent=createPushPermissionFlow({check:async()=>({receive:'prompt'}),request:()=>{accesses++;return new Promise(resolve=>{resolvePrompt=resolve})},storage:null});
+const startup=concurrent({autoPrompt:true});
+const login=concurrent();
+await Promise.resolve();
+assert.equal(accesses,1);resolvePrompt({receive:'granted'});
+assert.equal((await startup).receive,'granted');assert.equal((await login).receive,'granted');
 const rejected=createPushPermissionFlow({check:async()=>({receive:'denied'}),request:async()=>{throw Error('Denied permission must not be requested automatically')},storage:null});
 assert.equal((await rejected({autoPrompt:true})).receive,'denied');
 console.log('Android automatic permission regression tests passed.');

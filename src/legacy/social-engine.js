@@ -601,7 +601,7 @@ function modalMarkup() {
   if(m.type==='settings') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog settings-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">YOUR ACCOUNT</span><h2>Settings</h2></div>${close}</div>
     <div class="settings-row"><div>${I('lock-keyhole',22)}<span><strong>Private account</strong><small>Only approved followers can see your posts</small></span></div><button class="switch ${S.me?.is_private?'checked':''}" data-action="toggle-private" role="switch" aria-checked="${!!S.me?.is_private}"><span></span></button></div>
     <div class="privacy-section"><h3>Privacy and interactions</h3><label class="privacy-control"><span><strong>Who can comment</strong><small>Applies to new comments on your posts</small></span><select data-setting="comment_privacy"><option value="everyone" ${S.me?.comment_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.comment_privacy==='followers'?'selected':''}>Followers</option><option value="off" ${S.me?.comment_privacy==='off'?'selected':''}>Off</option></select></label><label class="privacy-control"><span><strong>Who can message me</strong><small>New contacts go to Message requests</small></span><select data-setting="message_privacy"><option value="everyone" ${S.me?.message_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.message_privacy==='followers'?'selected':''}>Followers</option><option value="none" ${S.me?.message_privacy==='none'?'selected':''}>Nobody</option></select></label><label class="privacy-control"><span><strong>Who sees my stories</strong><small>Followers means approved followers only</small></span><select data-setting="story_audience"><option value="everyone" ${S.me?.story_audience==='everyone'?'selected':''}>Everyone allowed by account privacy</option><option value="followers" ${S.me?.story_audience==='followers'?'selected':''}>Followers only</option></select></label></div>
-    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Notifications turn on automatically when you allow Android permission. Choose the alerts you want.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'<button type="button" data-action="enable-native-push" class="outline-btn">Enable on phone</button>':'<span class="muted small">FCM setup is still required for push alerts.</span>'}</div></form>`:''}
+    ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Notification permission is requested when you first open Vibra. Choose the alerts you want here.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'':'<span class="muted small">Push alerts are unavailable in this build.</span>'}</div></form>`:''}
     <div class="settings-row"><div>${I('sun-moon',22)}<span><strong>Light appearance</strong><small>Switch between light and dark</small></span></div><button class="switch ${S.light?'checked':''}" data-action="toggle-theme" role="switch" aria-checked="${!!S.light}"><span></span></button></div>
     ${installSettingsLink}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
   if(m.type==='password') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Update password</h2>${close}</div><form data-form="new-password"><label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label><button type="submit" class="primary-btn btn-full">Update password</button></form></div></div>`;
@@ -842,8 +842,8 @@ async function startPushForAccount(){
   if(uid()!==owner)return;
   if(S.pushPreferences.enabled){
     try {
-      // On first signed-in launch, show the Android permission prompt automatically.
-      const state=await registerNativePush({autoPrompt:true});
+      // First-launch permission is handled independently of authentication.
+      const state=await registerNativePush();
       if(uid()===owner&&state?.token)await saveNativePushToken(state.token);
     }catch(error){console.warn('FCM resume failed',error);}
   }
@@ -1590,14 +1590,6 @@ document.addEventListener('click', async e=>{
       case 'close-modal':closeModal();break;
       case 'edit-profile':showModal('edit');break;
       case 'open-settings':showModal('settings');break;
-      case 'enable-native-push':{
-        const status=await registerNativePush({askPermission:true});
-        if(!status.enabled){toast(status.reason||'Notifications unavailable');break;}
-        if(status.token)await saveNativePushToken(status.token);
-        toast(status.token?'Android notifications enabled':'Connecting Android notifications…');
-        refreshModal();
-        break;
-      }
       case 'install-app':await installApp();break;
       case 'inbox-tab':S.inboxTab=btn.dataset.tab==='requests'?'requests':'chats';S.activeChat=null;S.messages=[];render();break;
       case 'request-decision':await decideRequest(id,btn.dataset.status);break;
@@ -1699,7 +1691,7 @@ document.addEventListener('submit',async e=>{
       if(error)throw error;
       S.pushPreferences={...S.pushPreferences,...prefs};
       if(prefs.enabled&&isAndroidApp) {
-        const res=await registerNativePush({askPermission:true});
+        const res=await registerNativePush();
         if(res.token)await saveNativePushToken(res.token);
       }
       toast('Notification preferences saved');

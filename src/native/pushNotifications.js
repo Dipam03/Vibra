@@ -68,13 +68,18 @@ export async function initNativePush(){
   return listenersPromise;
 }
 
-export async function registerNativePush({askPermission=false,autoPrompt=false}={}){
+export async function requestInitialPushPermission(){
+  if(!isAndroidApp||!firebaseAvailable)return {receive:'denied'};
+  return getPermission({autoPrompt:true});
+}
+
+export async function registerNativePush(){
   if(!isAndroidApp)return {enabled:false,reason:'Android installation required'};
   if(!firebaseAvailable)return {enabled:false,reason:'Firebase FCM is not configured for this APK'};
   if(registrationTask)return registrationTask;
   registrationTask=(async()=>{
     if(!await initNativePush())return {enabled:false,reason:'Could not initialize notifications'};
-    const permission=await getPermission({askPermission,autoPrompt});
+    const permission=await getPermission();
     if(permission.receive!=='granted')return {enabled:false,reason:'Notifications are off. You can allow them in Android Settings.'};
     await PushNotifications.register();
     return {enabled:true,token};

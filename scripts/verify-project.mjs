@@ -37,10 +37,14 @@ assert.match(authUtil,/CANONICAL_WEB_URL='https:\/\/vibra-tawny\.vercel\.app\/'/
 assert.ok(authUtil.includes("payload.role!=='anon'"),'Reject privileged JWT credentials');
 assert.ok(js.includes('emailRedirectTo:EMAIL_CONFIRM_REDIRECT'),'Email redirect is missing');
 assert.ok(js.includes('const EMAIL_CONFIRM_REDIRECT=CANONICAL_WEB_URL'),'Email redirect must use canonical origin');
-assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.4-debug.apk'),'Website install should download actual APK');
+assert.ok(readFileSync('public/pwa.js','utf8').includes('Vibra-Android-v4.7-debug.apk'),'Website install should download actual APK');
 
 const push=readFileSync('src/native/pushNotifications.js','utf8');
-assert.ok(js.includes('registerNativePush({autoPrompt:true})'),'First sign-in must request Android permission automatically');
+const app=readFileSync('src/App.jsx','utf8');
+assert.ok(app.includes('void requestInitialPushPermission()'),'First application launch must request permission before login');
+assert.ok(push.includes('return getPermission({autoPrompt:true})'),'Startup must request permission only once');
+assert.ok(js.includes('const state=await registerNativePush()'),'FCM token should be registered after sign-in');
+assert.ok(!js.includes('Enable on phone')&&!js.includes('enable-native-push')&&!js.includes('askPermission:true'),'Remove manual permission controls');
 assert.ok(push.includes('createPushPermissionFlow'),'Shared permission flow must be used');
 assert.ok(readFileSync('scripts/prepare-native-android.py','utf8').includes('android.permission.POST_NOTIFICATIONS'),'Missing Android notification permission');
 await import('./test-push-permission.mjs');

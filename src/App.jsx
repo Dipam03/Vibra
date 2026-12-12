@@ -4,6 +4,7 @@ import './supabase-connectivity.css';
 import {flushSync} from 'react-dom';
 import {TopHeader,BottomNav,LegacySidebar,LegacyRightRail} from './components/ReactChrome.jsx';
 import {Screen} from './components/Screens.jsx';
+import { requestInitialPushPermission } from './native/pushNotifications.js';
 
 const initial={kind:'loading'};
 
@@ -33,6 +34,9 @@ export default function App(){
   const [model,setModel]=useState(initial);
   useEffect(()=>{
     let mounted=true;
+    // Start the Android system prompt on first app launch, even on the login screen.
+    // Do not register or associate an FCM token until an account is authenticated.
+    void requestInitialPushPermission().catch(error=>console.warn('Notification permission check unavailable',error));
     window.__VIBRA_REACT_RENDER__=(snapshot)=>{
       if(!mounted)return;
       // The legacy dispatcher hydrates images, installs observers and focuses
