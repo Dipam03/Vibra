@@ -58,5 +58,5 @@ assert.ok(js.includes('dm-message-info')&&js.includes('vibra_delete_message')&&j
 assert.ok(js.includes('vibra_is_reach_admin')&&js.includes('vibra_ranked_posts')&&js.includes('vibra_admin_set_reach'),'Admin recommendations missing');
 
 assert.ok(js.includes('IS_NATIVE_ANDROID||!S.reachAdmin') && js.includes('!IS_NATIVE_ANDROID&&S.reachAdmin'),'Native admin must remain inaccessible');
-assert.ok(js.includes('vibra_ranked_posts_v2') && js.includes('createSignedUrls') && js.includes('vibra_fast_post_card_stats'));
+assert.ok(js.includes('vibra_ranked_posts_v2') && js.includes('createSignedUrls') && js.includes('vibra_post_card_stats'));
 await import('./test-fast-cache.mjs');
