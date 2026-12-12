@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { Capacitor } from '@capacitor/core';
 import { isAndroidApp, firebaseAvailable, registerNativePush, getCurrentPushToken } from '../native/pushNotifications.js';
 import {authRedirectUrl,CANONICAL_WEB_URL,normalizePublicConfig,profileUsernameCandidates,friendlyAuthError} from '../lib/auth-utils.js';
+import {makeSnapshot,readSnapshot,writeSnapshot,cacheKey,clearSnapshots} from '../lib/session-cache.js';
 const savedPublicConfig=(()=>{try{return JSON.parse(localStorage.getItem('vibra-public-supabase')||'null');}catch{return null;}})();
 const config = normalizePublicConfig(window.VIBRA_CONFIG) || normalizePublicConfig(savedPublicConfig) || {};
 const ready = !!normalizePublicConfig(config);
@@ -30,7 +31,7 @@ const S = {
   conversations: [], activeChat: null, selectedMessage:null, messages: [], searchResults: [], searchPosts: [],
   searchText: '', modal: null, previewFiles: [], uploadType: 'post', busy: false,
   light: (()=>{try{return localStorage.getItem('vibra-theme')==='light';}catch{return false;}})(),
-  signed: new Map(), feedToken: 0, screenToken: 0, channel: null, chatChannel: null,
+  signed: new Map(), profileFresh:new Map(), viewFresh:new Map(), reelCacheKey:'', cachedFeed:false, feedToken: 0, screenToken: 0, channel: null, chatChannel: null,
   storyPointer: 0, storyItems: [], storyStats: new Map(), storyInsightsOpen:false,
   postObserver:null, postSeen:new Set(), installPrompt:null, installed: window.matchMedia?.('(display-mode: standalone)').matches||false,
   inboxTab:'chats', reelObserver: null, reelPausedByUser:new Set(), preview: false, shareSearchResults:[], lastShareId:null, chatSummaries:new Map(),
@@ -39,6 +40,27 @@ const S = {
   homeScrollY:0, reelRestoreFromServer:false, reelViewTotals:new Map(), reelViewRecorded:new Set(), feedPending:false, feedError:null,
   pushPreferences:{enabled:true,messages:true,likes:true,comments:true,follows:true,mentions:true,stories:true,suggestions:true}, pushRegistered:false, activityUnread:0, chatUnread:0
 };
+const cacheScope=(()=>{try{return new URL(config.supabaseUrl).hostname;}catch{return 'default';}})();
+function restoreFastCache(owner){
+ if(!IS_NATIVE_ANDROID)return false;
+ try{
+  const x=readSnapshot(localStorage,cacheKey(cacheScope,owner),owner);if(!x)return false;
+  S.me=x.profile;S.people.set(owner,x.profile);
+  x.people.forEach(p=>S.people.set(p.id,p));x.posts.forEach(p=>S.posts.set(p.id,p));
+  S.feed=x.posts;S.cachedFeed=x.posts.length>0;return true;
+ }catch{return false;}
+}
+function saveFastCache(){
+ const owner=uid();if(!IS_NATIVE_ANDROID||!owner||!S.me||S.cachedFeed)return;
+ try{const clean=S.feed.filter(p=>!S.blocked.has(p.user_id)&&S.profileFresh.has(p.user_id));
+ writeSnapshot(localStorage,cacheKey(cacheScope,owner),makeSnapshot({owner,profile:S.me,posts:clean,people:S.people}));}catch{}
+}
+function resetFastCache({disk=false}={}){
+ resetMediaCache();S.profileFresh.clear();S.viewFresh.clear();S.reelCacheKey='';S.cachedFeed=false;
+ if(disk)try{clearSnapshots(localStorage);}catch{}
+}
+function invalidateDiscovery(){S.viewFresh.clear();S.cachedFeed=false;try{clearSnapshots(localStorage);}catch{}}
+
 const ICON_PATHS = {
   'house':'<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22v-8h6v8"/>',
   'search':'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
@@ -180,12 +202,13 @@ function reelRelevance(post,anchor){
   const sameCreator=anchor&&post.user_id===anchor.user_id?2:0;
   const likes=post.liked?2:0, saved=S.saved.has(post.id)?3:0;
   const ageDays=Math.max(0,(Date.now()-new Date(post.created_at).getTime())/86400000);
-  return similar*7+interest+following+sameCreator+likes+saved+2/(1+ageDays/7)+Math.min(5,Math.log1p(post.likeCount||0))+Math.min(4,Math.log1p(post.commentCount||0))+(post.reach_priority?5:0);
+  return similar*7+interest+following+sameCreator+likes+saved+2/(1+ageDays/7)+Math.min(5,Math.log1p(post.likeCount||0))+Math.min(4,Math.log1p(post.commentCount||0));
 }
 function orderRecommendedReels(posts,anchorId){
   const anchor=posts.find(p=>p.id===anchorId)||S.posts.get(anchorId);
   const distinct=[...new Map(posts.filter(p=>p?.is_reel).map(p=>[p.id,p])).values()];
-  const ordered=distinct.sort((a,b)=>reelRelevance(b,anchor)-reelRelevance(a,anchor)||new Date(b.created_at)-new Date(a.created_at));
+  const organic=distinct.filter(p=>!p.reach_priority).sort((a,b)=>reelRelevance(b,anchor)-reelRelevance(a,anchor)||new Date(b.created_at)-new Date(a.created_at));
+  const extras=distinct.filter(p=>p.reach_priority);const ordered=[...organic];extras.forEach((p,i)=>ordered.splice(Math.min(ordered.length,3+i*6),0,p));
   if(anchor&&ordered.some(p=>p.id===anchor.id))return [ordered.find(p=>p.id===anchor.id),...ordered.filter(p=>p.id!==anchor.id)];
   return ordered;
 }
@@ -319,27 +342,67 @@ async function upload(file, bucket='media') {
   if(error) throw error;
   return path;
 }
-async function privateUrl(path) {
-  const owner=uid();if(!path||!owner)return '';
-  const c=S.signed.get(path);
-  if(c && c.expires>Date.now()) return c.url;
-  const {data,error}=await db.storage.from('media').createSignedUrl(path,3600);
-  if(error) throw error;
-  if(uid()!==owner)return '';
-  S.signed.set(path,{url:data.signedUrl,expires:Date.now()+3300000});
-  return data.signedUrl;
+// Coalesce signed media URL lookups and only request media near the viewport.
+const mediaPending=new Map();
+let mediaBatchTimer=null,mediaObserver=null;
+async function flushMediaBatch(){
+ mediaBatchTimer=null;
+ const owner=uid(),entries=[...mediaPending.entries()].filter(([,x])=>!x.started&&x.owner===owner);
+ for(let i=0;i<entries.length;i+=40){
+  const batch=entries.slice(i,i+40);batch.forEach(([,x])=>x.started=true);
+  try{
+   const {data,error}=await db.storage.from('media').createSignedUrls(batch.map(([,x])=>x.path),900);
+   if(error)throw error;
+   const byPath=new Map((data||[]).map(x=>[x.path,x]));
+   for(let k=0;k<batch.length;k++){
+    const [key,x]=batch[k],row=byPath.get(x.path);
+    if(uid()!==x.owner||mediaPending.get(key)!==x||!row?.signedUrl||row.error){x.reject(Error('Media unavailable'));continue;}
+    S.signed.set(x.path,{url:row.signedUrl,expires:Date.now()+840000});x.resolve(row.signedUrl);
+   }
+   while(S.signed.size>350)S.signed.delete(S.signed.keys().next().value);
+  }catch(error){for(const [,x] of batch)x.reject(error);}
+  finally{for(const [key,x] of batch)if(mediaPending.get(key)===x)mediaPending.delete(key);}
+ }
 }
-async function hydrateMedia(root=document) {
-  if(!db) return;
-  const elements=[...root.querySelectorAll('[data-private-path]')];
-  await Promise.all(elements.map(async el => {
-    if(el.dataset.hydrating || el.dataset.hydrated) return;
-    el.dataset.hydrating='1';
-    try { const url=await privateUrl(el.dataset.privatePath); if(el.isConnected){ el.src=url; el.dataset.hydrated='1'; } }
-    catch(e){if(el.isConnected) el.classList.add('media-failed'); console.warn('Media unavailable:',e.message);}
-    delete el.dataset.hydrating;
-  }));
-  installReelObserver();
+function privateUrl(path){
+ const owner=uid();if(!path||!owner)return Promise.reject(Error('Media unavailable'));
+ const cached=S.signed.get(path);if(cached&&cached.expires>Date.now())return Promise.resolve(cached.url);
+ const key=owner+':'+path,existing=mediaPending.get(key);if(existing)return existing.promise;
+ let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});
+ mediaPending.set(key,{owner,path,promise,resolve,reject,started:false});
+ if(!mediaBatchTimer)mediaBatchTimer=setTimeout(flushMediaBatch,8);
+ return promise;
+}
+function resetMediaCache(){
+ clearTimeout(mediaBatchTimer);mediaBatchTimer=null;
+ for(const x of mediaPending.values())x.reject(Error('Account changed'));
+ mediaPending.clear();S.signed.clear();mediaObserver?.disconnect();mediaObserver=null;
+}
+async function loadMediaElement(el){
+ if(!el.isConnected||el.dataset.hydrating||el.dataset.hydrated)return;
+ el.dataset.hydrating='1';
+ try{const url=await privateUrl(el.dataset.privatePath);if(el.isConnected){el.src=url;el.dataset.hydrated='1';}}
+ catch{if(el.isConnected)el.classList.add('media-failed');}
+ finally{delete el.dataset.hydrating;}
+}
+async function hydrateMedia(root=document){
+ if(!db)return;
+ const elements=[...root.querySelectorAll('[data-private-path]')];
+ if(root===app||root===document){mediaObserver?.disconnect();mediaObserver=null;}
+ if(!mediaObserver&&'IntersectionObserver' in window){
+  mediaObserver=new IntersectionObserver(entries=>{
+   for(const entry of entries)if(entry.isIntersecting){mediaObserver?.unobserve(entry.target);void loadMediaElement(entry.target);}
+  },{rootMargin:'700px 0px'});
+ }
+ const immediate=[];
+ for(const el of elements){
+  if(el.dataset.hydrated||el.dataset.hydrating)continue;
+  const rect=el.getBoundingClientRect();
+  if(!mediaObserver||(rect.bottom>=-700&&rect.top<=innerHeight+700))immediate.push(loadMediaElement(el));
+  else mediaObserver.observe(el);
+ }
+ installReelObserver();
+ await Promise.allSettled(immediate);
 }
 function paint() { document.body.classList.toggle('light-theme', S.light); render(); }
 function setAppHtml(markup) {
@@ -348,17 +411,20 @@ function setAppHtml(markup) {
   else app.innerHTML=markup;
   window.VibraInstall?.refresh?.();
 }
+let previousFrame=null;
 function render() {
   if (S.view==='reels' && !S.loading && document.querySelector('.app-shell.view-reels .reel-item')) captureReelPlayback();
   if (!ready) { renderSetup(); return; }
   if (!db) { renderSdkError(); return; }
-  if (!S.user) { renderAuth(); return; }
-  if (!S.me) { renderProfileLoading(); return; }
+  if (!S.user) { previousFrame=null;renderAuth(); return; }
+  if (!S.me) { previousFrame=null;renderProfileLoading(); return; }
   const frame={
     kind:'app', view:S.view, loading:!!S.loading,
     sidebar:sidebar(), rightRail:rightRail(), screen:screen(), modal:modalMarkup(),
     meAvatar:avatar(S.me,'xs'), username:S.me?.username||'member', unread:unreadCount(), chatUnread:chatUnreadCount()
   };
+  if(previousFrame&&Object.keys(frame).every(k=>frame[k]===previousFrame[k])&&document.querySelector('.app-shell'))return;
+  previousFrame=frame;
   if (typeof window.__VIBRA_REACT_RENDER__==='function') window.__VIBRA_REACT_RENDER__(frame);
   else {
     // Non-React fallback useful for integration diagnostics.
@@ -613,7 +679,7 @@ function modalMarkup() {
     if(m.type==='dm-info')return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog dm-info-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Message info</h2>${close}</div><div class="dm-info-preview">${h(msg.body|| (msg.shared_post_id?'Shared post or reel':'Media attachment'))}</div><div class="dm-info-rows"><div><span>Sent</span><strong>${h(dmDateTime(msg.created_at))}</strong></div><div><span>Delivered</span><strong>${h(msg.delivered_at?dmDateTime(msg.delivered_at):msg.read_at?'By '+dmDateTime(msg.read_at):'Not yet')}</strong></div><div><span>Seen</span><strong>${h(dmDateTime(msg.read_at))}</strong></div></div></div></div>`;
     return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog dm-info-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Delete message?</h2>${close}</div><div class="dm-delete-options"><button class="outline-btn" data-action="dm-delete-me" data-id="${a(msg.id)}">Delete for me</button>${msg.sender_id===uid()?`<button class="primary-btn dm-delete-everyone" data-action="dm-delete-everyone" data-id="${a(msg.id)}" ${canDeleteEveryone(msg)?'':'disabled'}>Delete for everyone</button><p>${canDeleteEveryone(msg)?'Available until 24 hours after the recipient sees this message.':'The 24-hour window after Seen has ended.'}</p>`:''}<button class="text-link" data-action="close-modal">Cancel</button></div></div></div>`;
   }
-  if(m.type==='reach-admin'&&S.reachAdmin)return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog reach-admin-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">AUTHORIZED ADMIN</span><h2>Reach manager</h2></div>${close}</div><div class="reach-admin-intro"><strong>Real audience distribution</strong><p>Set a unique account target. Eligible public posts and reels get additional recommendation opportunities until real viewer reach reaches the target. Zero restores organic reach.</p><form data-form="reach-admin-search"><input name="query" value="${a(S.adminQuery)}" placeholder="Search username or name" maxlength="80" aria-label="Search accounts"><button type="submit" class="outline-btn">Search</button></form></div><div class="reach-admin-list">${S.adminAccounts.length?S.adminAccounts.map(p=>`<form class="reach-admin-account" data-form="reach-admin-save"><input type="hidden" name="account" value="${a(p.id)}"><div><strong>${h(p.display_name||p.username)}</strong><small>@${h(p.username)} · ${p.is_private?'Private':'Public'}</small></div><div class="reach-progress"><span>${num(Number(p.reached_accounts)||0)} / ${num(Number(p.target_accounts)||0)} accounts reached</span><span>${p.target_accounts>0&&p.reached_accounts>=p.target_accounts?'Complete':p.target_accounts>0?'Active':'Organic'}</span></div><div class="reach-meter"><span style="width:${p.target_accounts?Math.min(100,Math.round(100*p.reached_accounts/p.target_accounts)):0}%"></span></div><div class="reach-admin-controls"><label>Target accounts<input type="number" name="target" value="${Number(p.target_accounts)||0}" min="0" max="1000000" step="1" required></label><button class="primary-btn" type="submit">Save</button></div></form>`).join(''):'<p>No matching accounts.</p>'}</div></div></div>`;
+  if(m.type==='reach-admin'&&!IS_NATIVE_ANDROID&&S.reachAdmin)return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog reach-admin-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">AUTHORIZED ADMIN</span><h2>Reach manager</h2></div>${close}</div><div class="reach-admin-intro"><strong>Real audience distribution</strong><p>Search a specific account, then set its additional unique-account reach target. Organic ranking remains unchanged. Extra placements count only real eligible viewers; zero disables extra placement.</p><form data-form="reach-admin-search"><input name="query" value="${a(S.adminQuery)}" placeholder="Search @username or account ID" maxlength="80" aria-label="Search accounts"><button type="submit" class="outline-btn">Search</button></form></div><div class="reach-admin-list">${S.adminAccounts.length?S.adminAccounts.map(p=>`<form class="reach-admin-account" data-form="reach-admin-save"><input type="hidden" name="account" value="${a(p.id)}"><div><strong>${h(p.display_name||p.username)}</strong><small>@${h(p.username)} · ${p.is_private?'Private':'Public'}</small></div><div class="reach-progress"><span>${num(Number(p.reached_accounts)||0)} / ${num(Number(p.target_accounts)||0)} extra accounts reached</span><span>${p.target_accounts>0&&p.reached_accounts>=p.target_accounts?'Complete':p.target_accounts>0?'Active':'Organic'}</span></div><div class="reach-meter"><span style="width:${p.target_accounts?Math.min(100,Math.round(100*p.reached_accounts/p.target_accounts)):0}%"></span></div><div class="reach-admin-controls"><label>Extra reach target<input type="number" name="target" value="${Number(p.target_accounts)||0}" min="0" max="1000000" step="1" required></label><button class="primary-btn" type="submit">Save</button></div></form>`).join(''):S.adminQuery?'<p>No matching accounts.</p>':'<p>Search an account to manage its extra reach. No accounts are listed by default.</p>'}</div></div></div>`;
   const installSettingsLink=IS_NATIVE_ANDROID ? '' : `<button class="settings-link" data-action="install-app">${I('download',21)} Install Vibra on phone ${I('chevron-right',17)}</button>`;
   if(m.type==='create') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog create-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><div><span class="eyebrow">CREATE SOMETHING NEW</span><h2>Share a moment<span class="brand-dot">.</span></h2></div>${close}</div>
     <div class="create-types">${[['post','grid-3x3','Post'],['story','circle-play','Story'],['reel','clapperboard','Reel']].map(([key,ic,l])=>`<button data-action="upload-type" data-type="${key}" class="${S.uploadType===key?'selected':''}">${I(ic,18)} ${l}</button>`).join('')}</div>
@@ -628,7 +694,7 @@ function modalMarkup() {
     <div class="privacy-section"><h3>Privacy and interactions</h3><label class="privacy-control"><span><strong>Who can comment</strong><small>Applies to new comments on your posts</small></span><select data-setting="comment_privacy"><option value="everyone" ${S.me?.comment_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.comment_privacy==='followers'?'selected':''}>Followers</option><option value="off" ${S.me?.comment_privacy==='off'?'selected':''}>Off</option></select></label><label class="privacy-control"><span><strong>Who can message me</strong><small>New contacts go to Message requests</small></span><select data-setting="message_privacy"><option value="everyone" ${S.me?.message_privacy==='everyone'?'selected':''}>Everyone</option><option value="followers" ${S.me?.message_privacy==='followers'?'selected':''}>Followers</option><option value="none" ${S.me?.message_privacy==='none'?'selected':''}>Nobody</option></select></label><label class="privacy-control"><span><strong>Who sees my stories</strong><small>Followers means approved followers only</small></span><select data-setting="story_audience"><option value="everyone" ${S.me?.story_audience==='everyone'?'selected':''}>Everyone allowed by account privacy</option><option value="followers" ${S.me?.story_audience==='followers'?'selected':''}>Followers only</option></select></label></div>
     ${isAndroidApp?`<form data-form="push-preferences" class="vibra-push-settings"><h3>Android notifications</h3><p class="muted small">Notification permission is requested when you first open Vibra. Choose the alerts you want here.</p>${[['enabled','Push notifications'],['messages','Direct messages'],['likes','Likes'],['comments','Comments'],['follows','Follows and requests'],['mentions','Mentions'],['stories','Story likes'],['suggestions','People you may know']].map(([key,label])=>`<label class="vibra-push-option"><span>${h(label)}</span><input type="checkbox" name="${key}" ${S.pushPreferences[key]?'checked':''} /></label>`).join('')}<div class="vibra-push-actions"><button type="submit" class="primary-btn btn-small">Save preferences</button>${firebaseAvailable?'':'<span class="muted small">Push alerts are unavailable in this build.</span>'}</div></form>`:''}
     <div class="settings-row"><div>${I('sun-moon',22)}<span><strong>Light appearance</strong><small>Switch between light and dark</small></span></div><button class="switch ${S.light?'checked':''}" data-action="toggle-theme" role="switch" aria-checked="${!!S.light}"><span></span></button></div>
-    ${installSettingsLink}${S.reachAdmin?`<button class="settings-link" data-action="open-reach-admin">${I('shield-check',21)} Admin · Reach manager ${I('chevron-right',17)}</button>`:''}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
+    ${installSettingsLink}${!IS_NATIVE_ANDROID&&S.reachAdmin?`<button class="settings-link" data-action="open-reach-admin">${I('shield-check',21)} Admin · Reach manager ${I('chevron-right',17)}</button>`:''}<button class="settings-link" data-action="edit-profile">${I('user-round-pen',21)} Edit profile ${I('chevron-right',17)}</button><button class="settings-link" data-action="change-password">${I('key-round',21)} Change password ${I('chevron-right',17)}</button><button class="settings-link" data-action="blocked-list">${I('shield-ban',21)} Blocked accounts (${S.blocked.size}) ${I('chevron-right',17)}</button><button class="settings-link" data-action="switch-account">${I('users',21)} Switch / add account ${I('chevron-right',17)}</button><button class="settings-link danger" data-action="logout">${I('log-out',21)} Log out ${I('chevron-right',17)}</button><p class="settings-tip">Your posts, messages and follows are stored securely in your Supabase project, not only on this device.</p></div></div>`;
   if(m.type==='password') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Update password</h2>${close}</div><form data-form="new-password"><label>New password<input name="password" type="password" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters" /></label><button type="submit" class="primary-btn btn-full">Update password</button></form></div></div>`;
   if(m.type==='blocked') return `<div class="modal-backdrop" data-action="close-modal"><div class="dialog small-dialog" role="dialog" aria-modal="true"><div class="dialog-head"><h2>Blocked accounts</h2>${close}</div><div class="result-list">${[...S.blocked].map(id=>{const p=getProfile(id);return `<div class="result-user">${avatar(p)}<span><strong>${h(p?.username||'Member')}</strong></span><button class="outline-btn" data-action="unblock" data-id="${id}">Unblock</button></div>`}).join('')||'<p class="muted">You have not blocked anyone.</p>'}</div></div></div>`;
   if(m.type==='comments') {
@@ -687,12 +753,12 @@ function closeModal() {
 function check(res){ if(res.error) throw res.error; return res.data||[]; }
 async function ensureProfiles(ids) {
   const owner=uid();if(!owner)return;
-  const missing=[...new Set((ids||[]).filter(Boolean))].filter(id=>!S.people.has(id));
+  const missing=[...new Set((ids||[]).filter(Boolean))].filter(id=>!S.people.has(id)||Date.now()-(S.profileFresh.get(id)||0)>120000);
   if(!missing.length) return;
   for(let i=0;i<missing.length;i+=80) {
     const people=check(await db.from('profiles').select('*').in('id',missing.slice(i,i+80)));
     if(uid()!==owner)return;
-    people.forEach(p=>S.people.set(p.id,{...S.people.get(p.id),...p}));
+    people.forEach(p=>{S.people.set(p.id,{...S.people.get(p.id),...p});S.profileFresh.set(p.id,Date.now());});
   }
 }
 async function fetchMe() {
@@ -730,7 +796,7 @@ async function fetchMe() {
   }
   if(uid()!==owner)return;
   S.me=profile;S.bootError=null;
-  S.people.set(profile.id,{...S.people.get(profile.id),...profile});
+  S.people.set(profile.id,{...S.people.get(profile.id),...profile});S.profileFresh.set(profile.id,Date.now());
 }
 
 async function fetchRelations() {
@@ -743,56 +809,59 @@ async function fetchRelations() {
   S.following=new Map(check(f).map(x=>[x.following_id,x.status]));
   S.blocked=new Set(check(b).map(x=>x.blocked_id));
 }
-async function hydratePosts(rows) {
-  const owner=uid();if(!owner||!rows.length)return [];
-  const ids=rows.map(x=>x.id);
-  const [med,li,com,saved]=await Promise.all([
-    db.from('post_media').select('*').in('post_id',ids).order('position'),
-    db.from('likes').select('post_id,user_id').in('post_id',ids),
-    db.from('comments').select('post_id').in('post_id',ids),
-    db.from('saved_posts').select('post_id').eq('user_id',uid()).in('post_id',ids)
-  ]);
-  if(uid()!==owner)return [];
-  const media=check(med), likes=check(li), comments=check(com), savedIds=check(saved);
-  ids.forEach(id=>S.saved.delete(id));
-  savedIds.forEach(x=>S.saved.add(x.post_id));
-  const out=rows.map(row=>{
-    const prior=S.posts.get(row.id);
-    const p={...row,media:media.filter(x=>x.post_id===row.id),slide:prior?.slide||0,
-      liked:likes.some(l=>l.post_id===row.id&&l.user_id===uid()),
-      likeCount:likes.filter(l=>l.post_id===row.id).length,
-      commentCount:comments.filter(c=>c.post_id===row.id).length};
-    S.posts.set(p.id,p);return p;
-  });
-  await ensureProfiles(rows.map(x=>x.user_id));
-  await loadReelViewCounts(rows.filter(x=>x.is_reel).map(x=>x.id));
-  return out;
+async function hydratePosts(rows){
+ const owner=uid();if(!owner||!rows.length)return [];
+ const ids=rows.map(x=>x.id);
+ const [med,stat]=await Promise.all([
+  db.from('post_media').select('*').in('post_id',ids).order('position'),
+  db.rpc('vibra_post_card_stats',{p_ids:ids}),
+  ensureProfiles(rows.map(x=>x.user_id))
+ ]);
+ if(uid()!==owner)return [];
+ const media=check(med),stats=new Map();
+ if(!stat.error){for(const x of stat.data||[])stats.set(x.post_id,x);}
+ else{
+  const [li,co,sa]=await Promise.all([db.from('likes').select('post_id,user_id').in('post_id',ids),db.from('comments').select('post_id').in('post_id',ids),db.from('saved_posts').select('post_id').eq('user_id',owner).in('post_id',ids)]);
+  const likes=check(li),comments=check(co),saved=check(sa);
+  for(const id of ids)stats.set(id,{like_count:likes.filter(l=>l.post_id===id).length,comment_count:comments.filter(c=>c.post_id===id).length,liked:likes.some(l=>l.post_id===id&&l.user_id===owner),saved:saved.some(x=>x.post_id===id)});
+ }
+ if(uid()!==owner)return [];
+ const byPost=new Map();for(const m of media){if(!byPost.has(m.post_id))byPost.set(m.post_id,[]);byPost.get(m.post_id).push(m);}
+ const out=rows.map(row=>{
+  const prior=S.posts.get(row.id),stat=stats.get(row.id)||{};
+  if(stat.saved)S.saved.add(row.id);else S.saved.delete(row.id);
+  const p={...row,media:byPost.get(row.id)||[],slide:prior?.slide||0,liked:Boolean(stat.liked),likeCount:Number(stat.like_count)||0,commentCount:Number(stat.comment_count)||0};
+  S.posts.set(p.id,p);return p;
+ });
+ void loadReelViewCounts(rows.filter(x=>x.is_reel).map(x=>x.id)).catch(()=>{});
+ return out;
 }
 async function checkReachAdmin(){
  const owner=uid();S.reachAdmin=false;
- if(!owner||String(S.user?.email||'').toLowerCase()!=='crodyto@gmail.com')return;
+ if(IS_NATIVE_ANDROID||!owner||String(S.user?.email||'').toLowerCase()!=='crodyto@gmail.com')return;
  const {data,error}=await db.rpc('vibra_is_reach_admin');
  if(!error&&uid()===owner){S.reachAdmin=data===true;render();}
 }
 async function openReachAdmin(query=''){
- if(!S.reachAdmin)throw Error('Admin access denied');
- const {data,error}=await db.rpc('vibra_admin_accounts',{p_query:String(query).slice(0,80)});
- if(error)throw error;S.adminAccounts=data||[];S.adminQuery=String(query).slice(0,80);showModal('reach-admin');
+ if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Admin access is available on the website only');
+ const term=String(query).trim().slice(0,80);S.adminQuery=term;S.adminAccounts=[];
+ if(term.length>=2){const {data,error}=await db.rpc('vibra_admin_accounts',{p_query:term});if(error)throw error;S.adminAccounts=data||[];}
+ showModal('reach-admin');
 }
 async function setAdminReach(account,target){
- if(!S.reachAdmin)throw Error('Admin access denied');
+ if(IS_NATIVE_ANDROID||!S.reachAdmin)throw Error('Admin access is available on the website only');
  if(!Number.isInteger(target)||target<0||target>1000000)throw Error('Enter a reach target between 0 and 1,000,000');
  const {error}=await db.rpc('vibra_admin_set_reach',{p_account:account,p_target:target});
- if(error)throw error;toast(target?'Reach target saved':'Organic reach restored');await openReachAdmin(S.adminQuery);
+ if(error)throw error;toast(target?'Extra reach target saved':'Extra reach disabled');await openReachAdmin(S.adminQuery);
 }
 async function recordReachImpression(id){
  const owner=uid(),post=S.posts.get(id);
  if(!owner||!post||post.user_id===owner||!post.reach_priority||S.reachRecorded.has(post.user_id))return;
  S.reachRecorded.add(post.user_id);
- try{const {error}=await db.rpc('vibra_record_reach_impression',{p_post:id});if(error)throw error;}catch(e){if(uid()===owner)S.reachRecorded.delete(post.user_id);}
+ try{const {data,error}=await db.rpc('vibra_record_reach_impression',{p_post:id});if(error)throw error;if(data!==true)S.reachRecorded.delete(post.user_id);}catch(e){if(uid()===owner)S.reachRecorded.delete(post.user_id);}
 }
 async function rankedPosts(surface,offset,limit,tag=''){
- const {data,error}=await db.rpc('vibra_ranked_posts',{p_surface:surface,p_offset:offset,p_limit:limit,p_tag:tag});
+ const {data,error}=await db.rpc('vibra_ranked_posts_v2',{p_surface:surface,p_offset:offset,p_limit:limit,p_tag:tag,p_extras:true});
  if(!error)return data||[];
  // An unavailable recommendation service should never prevent regular browsing.
  let query=db.from('posts').select('*').order('created_at',{ascending:false}).range(offset,offset+limit-1);
@@ -807,7 +876,7 @@ async function fetchFeed() {
   if(uid()!==owner)return;
   const hydratedFirst=await hydratePosts(rows);
   if(uid()!==owner||S.screenToken!==token)return;
-  S.feed=hydratedFirst;
+  S.feed=hydratedFirst;S.cachedFeed=false;S.viewFresh.set('home',Date.now());saveFastCache();
   // Load later posts only after first screen has been painted. Never block login.
   setTimeout(async()=>{
     if(uid()!==owner||S.view!=='home'||S.screenToken!==token)return;
@@ -817,7 +886,7 @@ async function fetchFeed() {
       const hydrated=await hydratePosts(later);
       if(uid()!==owner||S.screenToken!==token)return;
       const ids=new Set(S.feed.map(p=>p.id));
-      S.feed.push(...hydrated.filter(p=>!ids.has(p.id)));
+      S.feed.push(...hydrated.filter(p=>!ids.has(p.id)));saveFastCache();
       if(S.view==='home')render();
     }catch(err){console.warn('Older feed posts unavailable',err);}
   },950);
@@ -830,7 +899,7 @@ async function fetchReelPage(offset=0){return rankedPosts('reels',offset,REEL_PA
 async function fetchReels() {
   const targetId=S.reelStartId||(!S.reelTag?S.reelActiveId:null);
   const rows=await fetchReelPage(0);
-  S.reelOffset=rows.length; S.reelHasMore=rows.length===REEL_PAGE_SIZE;
+  S.reelOffset=REEL_PAGE_SIZE; S.reelHasMore=rows.filter(p=>!p.reach_priority).length>=REEL_PAGE_SIZE;
   // A Home/profile Reel may be older than the first page. Always include that exact post.
   if(targetId&&!rows.some(p=>p.id===targetId)){
     const found=check(await db.from('posts').select('*').eq('id',targetId).eq('is_reel',true).limit(1));
@@ -838,7 +907,7 @@ async function fetchReels() {
     else if(S.reelStartId===targetId)S.reelStartId=null;
   }
   const hydrated=await hydratePosts(rows.filter(p=>!S.reelTag||reelTagList(p.caption).includes(S.reelTag)));
-  S.reels=orderRecommendedReels(hydrated,targetId);
+  S.reels=orderRecommendedReels(hydrated,targetId);S.reelCacheKey='reels:'+String(S.reelTag||'');
 }
 async function loadMoreReels(){
   if(S.view!=='reels'||S.loading||S.reelLoadingMore||!S.reelHasMore||!db)return;
@@ -846,8 +915,8 @@ async function loadMoreReels(){
   const tag=S.reelTag, token=S.screenToken;
   try{
     const rows=await fetchReelPage(S.reelOffset);
-    S.reelOffset+=rows.length;
-    if(rows.length<REEL_PAGE_SIZE)S.reelHasMore=false;
+    S.reelOffset+=REEL_PAGE_SIZE;
+    if(rows.filter(p=>!p.reach_priority).length<REEL_PAGE_SIZE)S.reelHasMore=false;
     if(S.view!=='reels'||tag!==S.reelTag||token!==S.screenToken)return;
     const known=new Set(S.reels.map(r=>r.id));
     const incoming=rows.filter(p=>!known.has(p.id)&&(!tag||reelTagList(p.caption).includes(tag)));
@@ -1084,10 +1153,15 @@ async function loadScreen(view,{fromHistory=false}={}) {
     S.reelObserver?.disconnect();
   }
   const token=++S.screenToken;
-  S.view=view; S.modal=null; if(changing)S.selectedMessage=null; S.loading=view!=='home';
-  if(view==='home'){S.feedPending=true;S.feedError=null;}
+  const key=view==='reels'?'reels:'+String(S.reelTag||''):view;
+  const directReel=view==='reels'&&S.reelStartId&&!S.reels.some(p=>p.id===S.reelStartId);
+  const hasCache=view==='home'?S.feed.length>0:view==='explore'?S.explore.length>0:view==='reels'?S.reelCacheKey===key&&S.reels.length>0&&!directReel:view==='messages'?S.conversations.length>0:view==='notifications'?S.notifications.length>0:false;
+  const fresh=changing&&!directReel&&hasCache&&['home','explore','reels'].includes(view)&&Date.now()-(S.viewFresh.get(key)||0)<25000;
+  S.view=view; S.modal=null; if(changing)S.selectedMessage=null; S.loading=view!=='home'&&!hasCache;
+  if(view==='home'){S.feedPending=!hasCache;S.feedError=null;}
   render();
   if(changing)window.scrollTo({top:0,left:0,behavior:'instant'});
+  if(fresh)return;
   if(view==='home') {
     // Paint Home immediately; feed, stories and suggestions are independent.
     void fetchFeed().then(()=>{
@@ -1110,7 +1184,7 @@ async function loadScreen(view,{fromHistory=false}={}) {
     if(view==='search') await doSearch(S.searchText);
   } catch(e) {onError(e);}
   if(token===S.screenToken){
-    S.loading=false;render();
+    S.loading=false;if(['explore','reels'].includes(view))S.viewFresh.set(key,Date.now());render();
     if(view==='messages'&&S.activeChat)scrollChat();
     if(view==='home' && changing)requestAnimationFrame(scrollHomeToTop);
   }
@@ -1230,7 +1304,7 @@ async function postInsights(postId){
   showModal('post-insights',{postId,viewsCount:v.count||0,likesCount:l.count||0,viewers:views.map(x=>getProfile(x.user_id)).filter(Boolean),likers:likes.map(x=>getProfile(x.user_id)).filter(Boolean)});
 }
 async function markPostSeen(id){
-  if(!document.hidden)void recordReachImpression(id);
+  if(!document.hidden&&S.view!=='reels')void recordReachImpression(id);
   if(!uid()||S.postSeen.has(id))return;
   const p=S.posts.get(id);if(!p||p.user_id===uid())return;
   S.postSeen.add(id);
@@ -1356,7 +1430,7 @@ async function publishPost(form) {
       check(await db.from('post_media').insert(stored.map((x,i)=>({post_id:createdPost,storage_path:x.path,media_type:x.kind,position:i}))));
       toast(S.uploadType==='reel'?'Reel published!':'Your moment is live!');
     }
-    closeModal();await navigate('home');
+    invalidateDiscovery();closeModal();await loadScreen('home');
   } catch(e) {
     if(createdPost)await db.from('posts').delete().eq('id',createdPost);
     if(stored.length)await db.storage.from('media').remove(stored.map(x=>x.path));
@@ -1368,7 +1442,7 @@ async function removePost(id) {
   const p=S.posts.get(id);if(!p||p.user_id!==uid())return;
   check(await db.from('posts').delete().eq('id',id));
   await db.storage.from('media').remove((p.media||[]).map(x=>x.storage_path));
-  S.posts.delete(id);closeModal();toast('Post deleted');await loadScreen(S.view);
+  S.posts.delete(id);S.feed=S.feed.filter(p=>p.id!==id);S.explore=S.explore.filter(p=>p.id!==id);S.reels=S.reels.filter(p=>p.id!==id);invalidateDiscovery();closeModal();toast('Post deleted');await loadScreen(S.view);
 }
 async function saveProfile(form) {
   if(S.busy)return; S.busy=true;
@@ -1387,7 +1461,7 @@ async function saveProfile(form) {
 async function togglePrivate() {
   const next=!S.me.is_private;
   const res=await db.from('profiles').update({is_private:next}).eq('id',uid()).select('*').single();if(res.error)throw res.error;
-  S.me=res.data;S.people.set(uid(),{...S.people.get(uid()),...res.data});
+  S.me=res.data;S.people.set(uid(),{...S.people.get(uid()),...res.data});invalidateDiscovery();
   refreshModal();toast(next?'Account is private':'Account is public');
 }
 async function blockUser(id) {
@@ -1395,11 +1469,11 @@ async function blockUser(id) {
   check(await db.from('blocks').insert({blocker_id:uid(),blocked_id:id}));
   await db.from('follows').delete().eq('follower_id',uid()).eq('following_id',id);
   await db.from('follows').delete().eq('follower_id',id).eq('following_id',uid());
-  S.blocked.add(id);S.following.delete(id);closeModal();toast('Account blocked');await navigate('home');
+  S.blocked.add(id);S.following.delete(id);S.feed=S.feed.filter(p=>p.user_id!==id);S.explore=S.explore.filter(p=>p.user_id!==id);S.reels=S.reels.filter(p=>p.user_id!==id);invalidateDiscovery();closeModal();toast('Account blocked');await navigate('home');
 }
 async function unblockUser(id) {
   check(await db.from('blocks').delete().eq('blocker_id',uid()).eq('blocked_id',id));
-  S.blocked.delete(id);refreshModal();toast('Account unblocked');
+  S.blocked.delete(id);invalidateDiscovery();refreshModal();toast('Account unblocked');
 }
 async function newChat(otherId) {
   if(!otherId||otherId===uid())return;
@@ -1524,11 +1598,12 @@ async function bootstrapUser(user) {
         renderProfileLoading();
       }
     },8000);
-    S.user=user;S.reachAdmin=false;S.adminAccounts=[];S.reachRecorded.clear();S.bootError=null;rememberAccount(user.email);S.me=null;S.people.clear();S.posts.clear();S.feed=[];S.explore=[];S.reels=[];S.stories=[];
+    resetFastCache();S.user=user;S.reachAdmin=false;S.adminAccounts=[];S.reachRecorded.clear();S.bootError=null;rememberAccount(user.email);S.me=null;S.people.clear();S.posts.clear();S.feed=[];S.explore=[];S.reels=[];S.stories=[];
     S.view='home';S.viewUser=null;S.storyStats.clear();S.postSeen.clear();S.activeChat=null;
+    const restored=restoreFastCache(user.id);
     S.reelPausedByUser.clear();S.reelTracking.clear();readReelState();render();
     try {
-      await fetchMe();
+      try{await fetchMe();}catch(error){if(!restored||!S.me)throw error;console.warn('Profile refresh unavailable; using account-scoped snapshot');}
       if(uid()!==user.id||!S.me)return;
       clearTimeout(profileSlowTimer);
       void startPushForAccount();void checkReachAdmin();
@@ -1591,7 +1666,7 @@ async function signOut() {
     if(error)console.warn('Could not unregister push token on logout',error.message);
   }
   S.pushRegistered=false;
-  S.screenToken++;
+  resetFastCache({disk:true});S.screenToken++;
   closeModal();
   if(S.channel)await db.removeChannel(S.channel);
   if(S.chatChannel)await db.removeChannel(S.chatChannel);
@@ -1966,7 +2041,7 @@ async function initialize() {
       if(event==='SIGNED_OUT'){
         if(S.channel){void db.removeChannel(S.channel);S.channel=null;}
         if(S.chatChannel){void db.removeChannel(S.chatChannel);S.chatChannel=null;}
-        S.screenToken++;S.user=null;S.me=null;S.bootError=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.messages=[];S.conversations=[];S.activeChat=null;S.modal=null;S.signed.clear();S.people.clear();S.posts.clear();S.following.clear();S.blocked.clear();S.saved.clear();S.chatSummaries.clear();S.storyStats.clear();S.pushRegistered=false;render();return;
+        resetFastCache({disk:true});S.screenToken++;S.user=null;S.me=null;S.bootError=null;S.feed=[];S.explore=[];S.reels=[];S.stories=[];S.notifications=[];S.activityUnread=0;S.chatUnread=0;S.suggestions=[];S.messages=[];S.conversations=[];S.activeChat=null;S.modal=null;resetMediaCache();S.people.clear();S.posts.clear();S.following.clear();S.blocked.clear();S.saved.clear();S.chatSummaries.clear();S.storyStats.clear();S.pushRegistered=false;render();return;
       }
       if(session?.user&&(!S.user||S.user.id!==session.user.id)) {
         void bootstrapUser(session.user).catch(err=>{onError(err);S.bootError=friendlyAuthError(err);renderProfileLoading();});
